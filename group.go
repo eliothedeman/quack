@@ -1,6 +1,7 @@
 package quack
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"regexp"
@@ -14,6 +15,7 @@ type Group struct {
 	help     string
 	commands map[string]*cmdCtx
 	children map[string]*Group
+	root     *cmdCtx
 }
 
 // NewApp returns a root group named name.
@@ -41,17 +43,14 @@ func (g *Group) Group(name string, fn func(g *Group)) *Group {
 
 // Cmd adds a command. T is the struct whose exported Parsable fields become
 // flags. A Help() string method on *T becomes the command description.
-func (g *Group) Cmd[T any](name string, f func(args *T) error) *Group {
+func (g *Group) Cmd[T any](name string, f func(context.Context, *T) error) *Group {
 	t := new(T)
 	cmd, err := extractCommand(name, t)
 	if err != nil {
 		cmd = &cmdCtx{name: name}
-	}
-	cmd.fn = func([]string) error {
-		if err != nil {
-			return err
-		}
-		return f(t)
+		cmd.fn = func(context.Context) error { return err }
+	} else {
+		cmd.fn = func(ctx context.Context) error { return f(ctx, t) }
 	}
 
 	if g.commands == nil {
@@ -61,8 +60,27 @@ func (g *Group) Cmd[T any](name string, f func(args *T) error) *Group {
 	return g
 }
 
+// Root adds an optional action that runs when no subcommand is selected.
+// Flags shared with commands are available by embedding a common struct in
+// both the root and command argument structs.
+func (g *Group) Root[T any](f func(context.Context, *T) error) *Group {
+	t := new(T)
+	cmd, err := extractCommand(g.name, t)
+	if err != nil {
+		cmd = &cmdCtx{name: g.name}
+		cmd.fn = func(context.Context) error { return err }
+	} else {
+		cmd.fn = func(ctx context.Context) error { return f(ctx, t) }
+	}
+	g.root = cmd
+	return g
+}
+
 // RunE executes the command tree and returns any error.
-func (g *Group) RunE(argOverride []string) error {
+func (g *Group) RunE(ctx context.Context, argOverride []string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	args := argList(argOverride)
 	if argOverride == nil {
 		args = argList(os.Args)
@@ -70,12 +88,12 @@ func (g *Group) RunE(argOverride []string) error {
 	if args.firstIsExec() {
 		args.pop()
 	}
-	return g.run(args)
+	return g.run(ctx, args)
 }
 
 // Run executes the command tree, printing errors to stderr and exiting 1.
-func (g *Group) Run(argOverride []string) {
-	if err := g.RunE(argOverride); err != nil {
+func (g *Group) Run(ctx context.Context, argOverride []string) {
+	if err := g.RunE(ctx, argOverride); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -134,21 +152,35 @@ func (a argList) hasHelp() bool {
 	return false
 }
 
-func (g *Group) run(args argList) error {
-	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+func (g *Group) run(ctx context.Context, args argList) error {
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
+		fmt.Print(g.fmtHelp())
+		return nil
+	}
+
+	if len(args) > 0 && !args.isArg() {
+		name := args[0]
+		if c, ok := g.commands[name]; ok {
+			return c.run(ctx, args[1:])
+		}
+		if c, ok := g.children[name]; ok {
+			return c.run(ctx, args[1:])
+		}
+	}
+
+	if g.root != nil {
+		if len(args) > 0 && !args.isArg() && len(g.root.pos) == 0 && g.root.tail == nil {
+			return fmt.Errorf("unknown command %q", args[0])
+		}
+		return g.root.run(ctx, args)
+	}
+
+	if len(args) == 0 {
 		fmt.Print(g.fmtHelp())
 		return nil
 	}
 	if args.isArg() {
 		return fmt.Errorf("expected a command, got %q", args[0])
 	}
-
-	cmd := args.pop()
-	if c, ok := g.commands[cmd]; ok {
-		return c.run(args)
-	}
-	if c, ok := g.children[cmd]; ok {
-		return c.run(args)
-	}
-	return fmt.Errorf("unknown command %q", cmd)
+	return fmt.Errorf("unknown command %q", args[0])
 }

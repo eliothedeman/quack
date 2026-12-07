@@ -35,6 +35,38 @@ func TestIntParse(t *testing.T) {
 	}
 }
 
+func TestBoolParse(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		want    Bool
+		wantErr bool
+	}{
+		{"true", "true", true, false},
+		{"false", "false", false, false},
+		{"one", "1", true, false},
+		{"zero", "0", false, false},
+		{"empty", "", false, true},
+		{"text", "yes", false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Bool(true)
+			err := got.Parse(tt.raw)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Parse(%q) error = %v, wantErr %t", tt.raw, err, tt.wantErr)
+			}
+			want := tt.want
+			if tt.wantErr {
+				want = true
+			}
+			if got != want {
+				t.Fatalf("Parse(%q) = %t, want %t", tt.raw, got, want)
+			}
+		})
+	}
+}
+
 func TestFloatParse(t *testing.T) {
 	tests := []struct {
 		name    string

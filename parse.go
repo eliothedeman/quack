@@ -6,16 +6,24 @@ import (
 	"strings"
 )
 
-// parse applies defaults and environment overrides, then binds flag
-// arguments. It returns the arguments that were not consumed by flags.
-func (c *cmdCtx) parse(args argList) (argList, error) {
+// parse applies defaults and environment overrides, binds named flags, then
+// assigns positional arguments.
+func (c *cmdCtx) parse(args argList) error {
 	for _, f := range c.flags {
+		f.seen = false
+		f.reset()
 		if err := f.applyDefault(); err != nil {
-			return nil, err
+			return err
 		}
 		if err := f.applyEnv(); err != nil {
-			return nil, err
+			return err
 		}
+	}
+	for _, f := range c.pos {
+		f.reset()
+	}
+	if c.tail != nil {
+		c.tail.reset()
 	}
 
 	rest := make(argList, 0, len(args))
@@ -33,22 +41,63 @@ func (c *cmdCtx) parse(args argList) (argList, error) {
 		raw := strings.TrimPrefix(arg, "-")
 		raw = strings.TrimPrefix(raw, "-")
 		name, value, inline := strings.Cut(raw, "=")
-		flag := c.findFlag(name)
-		if flag == nil {
-			return nil, fmt.Errorf("unknown flag %q", arg)
+		f := c.findFlag(name)
+		if f == nil {
+			return fmt.Errorf("unknown flag %q", arg)
 		}
-		if !inline {
+
+		if !f.seen {
+			f.reset()
+		}
+		f.seen = true
+
+		if f.boolFlag {
+			if !inline {
+				value = "true"
+			}
+		} else if !inline {
 			if i+1 == len(args) {
-				return nil, fmt.Errorf("flag %q needs a value", arg)
+				return fmt.Errorf("flag %q needs a value", arg)
 			}
 			i++
 			value = args[i]
 		}
-		if err := flag.target.Parse(value); err != nil {
-			return nil, fmt.Errorf("invalid value %q for %q: %w", value, arg, err)
+
+		if err := f.set(value); err != nil {
+			return fmt.Errorf("invalid value %q for %q: %w", value, arg, err)
 		}
 	}
-	return rest, nil
+
+	return c.bindPositionals(rest)
+}
+
+func (c *cmdCtx) bindPositionals(args argList) error {
+	for i, f := range c.pos {
+		if i >= len(args) {
+			return fmt.Errorf("missing argument %s", f.argLabelPlain())
+		}
+		if err := f.set(string(args[i])); err != nil {
+			return fmt.Errorf("invalid value %q for %s: %w", args[i], f.argLabelPlain(), err)
+		}
+	}
+
+	rest := args[len(c.pos):]
+	if c.tail != nil {
+		for _, arg := range rest {
+			if err := c.tail.set(string(arg)); err != nil {
+				return fmt.Errorf("invalid value %q for %s: %w", arg, c.tail.argLabelPlain(), err)
+			}
+		}
+		if c.tail.tailRequired && len(rest) == 0 {
+			return fmt.Errorf("missing argument %s", c.tail.argLabel())
+		}
+		return nil
+	}
+
+	if len(rest) > 0 {
+		return fmt.Errorf("unexpected argument %q", rest[0])
+	}
+	return nil
 }
 
 func (c *cmdCtx) findFlag(name string) *flag {
@@ -64,7 +113,8 @@ func (f *flag) applyDefault() error {
 	if f.rawDefault == "" {
 		return nil
 	}
-	if err := f.target.Parse(f.rawDefault); err != nil {
+	f.reset()
+	if err := f.set(f.rawDefault); err != nil {
 		return fmt.Errorf("invalid default %q for %s: %w", f.rawDefault, f.name(), err)
 	}
 	return nil
@@ -78,18 +128,9 @@ func (f *flag) applyEnv() error {
 	if !ok {
 		return nil
 	}
-	if err := f.target.Parse(value); err != nil {
+	f.reset()
+	if err := f.set(value); err != nil {
 		return fmt.Errorf("invalid value in %s for %s: %w", f.env, f.name(), err)
 	}
 	return nil
-}
-
-func (f *flag) name() string {
-	if f.long != "" {
-		return "--" + f.long
-	}
-	if f.short != "" {
-		return "-" + f.short
-	}
-	return "flag"
 }

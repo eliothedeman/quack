@@ -1,6 +1,8 @@
 package quack
 
 import (
+	"context"
+	"strings"
 	"testing"
 
 	"github.com/fatih/color"
@@ -18,10 +20,10 @@ func (*helpGreet) Help() string {
 func newHelpApp() *Group {
 	g := NewApp("quack")
 	g.Help("A tiny CLI for testing help output.")
-	g.Cmd("greet", func(args *helpGreet) error { return nil })
+	g.Cmd("greet", func(context.Context, *helpGreet) error { return nil })
 	g.Group("remote", func(g *Group) {
 		g.Help("Manage remotes.")
-		g.Cmd("add", func(args *struct{}) error { return nil })
+		g.Cmd("add", func(context.Context, *struct{}) error { return nil })
 	})
 	return g
 }
@@ -86,5 +88,67 @@ Flags:
 `
 	if got != want {
 		t.Errorf("narrow command help:\n got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+type helpPosArgs struct {
+	Verbose Bool     `short:"v" long:"verbose" help:"verbose output"`
+	Tags    []String `short:"t" long:"tag" help:"tag to apply"`
+	Files   []String `arg:"*" help:"files to process"`
+	Force   Bool     `long:"force" required:"true" help:"force the operation"`
+}
+
+func (*helpPosArgs) Help() string {
+	return "Show everything."
+}
+
+func TestHelpArgumentsAndFlags(t *testing.T) {
+	withoutColor(t)
+	app := NewApp("test")
+	app.Cmd("show", func(context.Context, *helpPosArgs) error { return nil })
+
+	got := app.commands["show"].doc().render(80)
+	for _, want := range []string{
+		"Arguments:",
+		"<files>...",
+		"files to process",
+		"Flags:",
+		"--tag <string>...",
+		"--force",
+		"[required]",
+		"-v, --verbose",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("help does not contain %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "--verbose <bool>") {
+		t.Errorf("bool flag rendered a type placeholder:\n%s", got)
+	}
+}
+
+type rootHelpArgs struct {
+	Verbose Bool `long:"verbose" help:"verbose output"`
+}
+
+func TestRootHelp(t *testing.T) {
+	withoutColor(t)
+	app := NewApp("test")
+	app.Help("Root summary.")
+	app.Root(func(context.Context, *rootHelpArgs) error { return nil })
+	app.Cmd("run", func(context.Context, *struct{}) error { return nil })
+
+	got := app.doc().render(80)
+	for _, want := range []string{
+		"Usage: test <command>",
+		"Commands:",
+		"run",
+		"Root flags:",
+		"--verbose",
+		"-h, --help",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("root help does not contain %q:\n%s", want, got)
+		}
 	}
 }

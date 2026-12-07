@@ -5,20 +5,59 @@ import (
 	"strings"
 )
 
+type typer interface {
+	TypeName() string
+}
+
 type flag struct {
 	long       string
 	short      string
 	help       string
 	rawDefault string
 	env        string
-	target     Parsable
+	required   bool
+
+	boolFlag bool
+	repeated bool
+	typeName string
+	set      func(string) error
+	reset    func()
+	seen     bool
+
+	field        string
+	displayName  string
+	arg          int
+	tail         bool
+	tailRequired bool
 }
 
-type typer interface {
-	TypeName() string
+func (f *flag) isPositional() bool {
+	return f.arg > 0 || f.tail
 }
 
-// label is how the flag appears in the left hand column of help output.
+func (f *flag) name() string {
+	if f.long != "" {
+		return "--" + f.long
+	}
+	if f.short != "" {
+		return "-" + f.short
+	}
+	return f.displayName
+}
+
+func (f *flag) argLabelPlain() string {
+	return "<" + f.displayName + ">"
+}
+
+func (f *flag) argLabel() string {
+	label := f.argLabelPlain()
+	if f.tail {
+		label += "..."
+	}
+	return label
+}
+
+// label is how the flag appears in the left hand column of named flag help.
 func (f *flag) label() string {
 	var name string
 	switch {
@@ -34,8 +73,11 @@ func (f *flag) label() string {
 		return ""
 	}
 
-	if t := f.typeName(); t != "" {
-		name += " <" + t + ">"
+	if !f.boolFlag && f.typeName != "" {
+		name += " <" + f.typeName + ">"
+	}
+	if f.repeated {
+		name += "..."
 	}
 	return name
 }
@@ -44,13 +86,19 @@ func (f *flag) sortKey() string {
 	if f.long != "" {
 		return f.long
 	}
-	return f.short
+	if f.short != "" {
+		return f.short
+	}
+	return f.displayName
 }
 
 func (f *flag) description() string {
-	parts := make([]string, 0, 3)
+	parts := make([]string, 0, 4)
 	if f.help != "" {
 		parts = append(parts, f.help)
+	}
+	if f.required || f.tailRequired {
+		parts = append(parts, "[required]")
 	}
 	if f.env != "" {
 		parts = append(parts, "[env: "+f.env+"]")
@@ -62,17 +110,10 @@ func (f *flag) description() string {
 }
 
 func (f *flag) defaultText() string {
-	if f.typeName() == "string" {
+	if f.typeName == "string" {
 		return fmt.Sprintf("[default: %q]", f.rawDefault)
 	}
 	return fmt.Sprintf("[default: %s]", f.rawDefault)
-}
-
-func (f *flag) typeName() string {
-	if t, ok := f.target.(typer); ok {
-		return t.TypeName()
-	}
-	return ""
 }
 
 func (f *flag) matchesArg(name string) bool {

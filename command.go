@@ -1,33 +1,58 @@
 package quack
 
 import (
+	"context"
 	"fmt"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 )
 
+var parsableType = reflect.TypeOf((*Parsable)(nil)).Elem()
+
 type cmdCtx struct {
-	name  string
-	help  string
-	flags []*flag
-	fn    func([]string) error
+	name   string
+	help   string
+	flags  []*flag
+	pos    []*flag
+	tail   *flag
+	fn     func(context.Context) error
+	target any
 }
 
 type helper interface {
 	Help() string
 }
 
-func (c *cmdCtx) run(args argList) error {
+type validatable interface {
+	Validate() error
+}
+
+type valueless interface {
+	IsBool() bool
+}
+
+func (c *cmdCtx) run(ctx context.Context, args argList) error {
 	if args.hasHelp() {
 		fmt.Print(c.fmtHelp())
 		return nil
 	}
-	rest, err := c.parse(args)
-	if err != nil {
+	if err := c.parse(args); err != nil {
 		return err
 	}
-	return c.fn([]string(rest))
+	for _, f := range c.flags {
+		if f.required && !f.seen {
+			return fmt.Errorf("required flag %s was not provided", f.name())
+		}
+	}
+	if v, ok := c.target.(validatable); ok {
+		if err := v.Validate(); err != nil {
+			return err
+		}
+	}
+	return c.fn(ctx)
 }
 
 func extractCommand[T any](name string, t *T) (*cmdCtx, error) {
@@ -37,41 +62,245 @@ func extractCommand[T any](name string, t *T) (*cmdCtx, error) {
 		return nil, fmt.Errorf("only structs can be commands, got %T", t)
 	}
 
-	cmd := &cmdCtx{name: name}
+	cmd := &cmdCtx{name: name, target: t}
 	if h, ok := any(t).(helper); ok {
 		cmd.help = h.Help()
 	}
 
-	for i := range tp.NumField() {
-		if f := extractField(tp.Field(i), v.Field(i)); f != nil {
-			cmd.flags = append(cmd.flags, f)
-		}
+	raw, err := extractFields(v, tp)
+	if err != nil {
+		return nil, err
+	}
+	cmd.flags, cmd.pos, cmd.tail, err = splitFields(raw)
+	if err != nil {
+		return nil, err
 	}
 	return cmd, nil
 }
 
-func extractField(sf reflect.StructField, v reflect.Value) *flag {
-	if !sf.IsExported() {
-		return nil
+func extractFields(v reflect.Value, t reflect.Type) ([]*flag, error) {
+	var out []*flag
+	for i := range t.NumField() {
+		sf := t.Field(i)
+		fv := v.Field(i)
+
+		if sf.Anonymous && sf.Type.Kind() == reflect.Struct {
+			if !sf.IsExported() {
+				return nil, fmt.Errorf("embedded field %s must be exported", sf.Name)
+			}
+			nested, err := extractFields(fv, sf.Type)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, nested...)
+			continue
+		}
+		if sf.Anonymous && sf.Type.Kind() == reflect.Pointer && sf.Type.Elem().Kind() == reflect.Struct {
+			return nil, fmt.Errorf("embedded field %s: pointer embeds are not supported", sf.Name)
+		}
+		if !sf.IsExported() {
+			continue
+		}
+
+		f, err := extractField(sf, fv)
+		if err != nil {
+			return nil, err
+		}
+		if f != nil {
+			out = append(out, f)
+		}
 	}
-	p, ok := v.Addr().Interface().(Parsable)
-	if !ok {
-		return nil
+	return out, nil
+}
+
+func extractField(sf reflect.StructField, v reflect.Value) (*flag, error) {
+	help := sf.Tag.Get("help")
+	if raw, ok := sf.Tag.Lookup("arg"); ok {
+		return extractPositional(sf, v, raw, help)
+	}
+	return extractNamed(sf, v, help)
+}
+
+func extractNamed(sf reflect.StructField, v reflect.Value, help string) (*flag, error) {
+	set, reset, typeName, repeated, boolFlag, err := bindField(sf, v)
+	if err != nil {
+		return nil, err
+	}
+
+	required := false
+	if raw, ok := sf.Tag.Lookup("required"); ok {
+		required, err = strconv.ParseBool(raw)
+		if err != nil {
+			return nil, fmt.Errorf("field %s: invalid required tag %q", sf.Name, raw)
+		}
 	}
 
 	long := sf.Tag.Get("long")
 	if long == "" {
 		long = flagName(sf.Name)
 	}
+	rawDefault := sf.Tag.Get("default")
+	env := sf.Tag.Get("env")
+	if required && (rawDefault != "" || env != "") {
+		return nil, fmt.Errorf("field %s: required cannot be combined with default or env", sf.Name)
+	}
 
 	return &flag{
-		long:       long,
-		short:      sf.Tag.Get("short"),
-		help:       sf.Tag.Get("help"),
-		rawDefault: sf.Tag.Get("default"),
-		env:        sf.Tag.Get("env"),
-		target:     p,
+		long:        long,
+		short:       sf.Tag.Get("short"),
+		help:        help,
+		rawDefault:  rawDefault,
+		env:         env,
+		required:    required,
+		boolFlag:    boolFlag,
+		repeated:    repeated,
+		typeName:    typeName,
+		set:         set,
+		reset:       reset,
+		field:       sf.Name,
+		displayName: long,
+	}, nil
+}
+
+func extractPositional(sf reflect.StructField, v reflect.Value, raw, help string) (*flag, error) {
+	for _, key := range []string{"long", "short", "default", "env", "required"} {
+		if _, ok := sf.Tag.Lookup(key); ok {
+			return nil, fmt.Errorf("field %s: %q cannot be combined with arg", sf.Name, key)
+		}
 	}
+
+	set, reset, typeName, repeated, boolFlag, err := bindField(sf, v)
+	if err != nil {
+		return nil, err
+	}
+
+	f := &flag{
+		help:        help,
+		boolFlag:    boolFlag,
+		repeated:    repeated,
+		typeName:    typeName,
+		set:         set,
+		reset:       reset,
+		field:       sf.Name,
+		displayName: flagName(sf.Name),
+	}
+
+	switch raw {
+	case "*", "+":
+		if !repeated {
+			return nil, fmt.Errorf("field %s: arg:%s requires a slice", sf.Name, raw)
+		}
+		f.tail = true
+		f.tailRequired = raw == "+"
+	case "":
+		return nil, fmt.Errorf("field %s: arg must be a position, *, or +", sf.Name)
+	default:
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			return nil, fmt.Errorf("field %s: invalid arg position %q", sf.Name, raw)
+		}
+		if repeated {
+			return nil, fmt.Errorf("field %s: fixed positionals must be scalar; use * or +", sf.Name)
+		}
+		f.arg = n
+	}
+	return f, nil
+}
+
+func bindField(sf reflect.StructField, v reflect.Value) (func(string) error, func(), string, bool, bool, error) {
+	if v.Kind() == reflect.Slice {
+		elem := v.Type().Elem()
+		if elem.Kind() == reflect.Slice {
+			return nil, nil, "", false, false, fmt.Errorf("field %s: nested slices are not supported", sf.Name)
+		}
+		if !reflect.PointerTo(elem).Implements(parsableType) {
+			return nil, nil, "", false, false, fmt.Errorf("field %s: []%s elements do not implement Parsable", sf.Name, elem)
+		}
+
+		set := func(raw string) error {
+			ev := reflect.New(elem)
+			if err := ev.Interface().(Parsable).Parse(raw); err != nil {
+				return err
+			}
+			v.Set(reflect.Append(v, ev.Elem()))
+			return nil
+		}
+		reset := func() {
+			v.Set(reflect.Zero(v.Type()))
+		}
+		typeName := ""
+		if t, ok := reflect.New(elem).Interface().(typer); ok {
+			typeName = t.TypeName()
+		}
+		return set, reset, typeName, true, false, nil
+	}
+
+	if !v.CanAddr() {
+		return nil, nil, "", false, false, fmt.Errorf("field %s: value is not addressable", sf.Name)
+	}
+	p, ok := v.Addr().Interface().(Parsable)
+	if !ok {
+		return nil, nil, "", false, false, fmt.Errorf("field %s: %T does not implement Parsable", sf.Name, v.Addr().Interface())
+	}
+
+	boolFlag := false
+	if b, ok := p.(valueless); ok {
+		boolFlag = b.IsBool()
+	}
+	typeName := ""
+	if t, ok := p.(typer); ok {
+		typeName = t.TypeName()
+	}
+	return p.Parse, func() {}, typeName, false, boolFlag, nil
+}
+
+func splitFields(all []*flag) ([]*flag, []*flag, *flag, error) {
+	var flags, fixed []*flag
+	var tail *flag
+	longs := make(map[string]string)
+	shorts := make(map[string]string)
+	positions := make(map[int]string)
+
+	for _, f := range all {
+		if !f.isPositional() {
+			if f.long != "" {
+				if prev, ok := longs[f.long]; ok {
+					return nil, nil, nil, fmt.Errorf("duplicate flag --%s in fields %s and %s", f.long, prev, f.field)
+				}
+				longs[f.long] = f.field
+			}
+			if f.short != "" {
+				if prev, ok := shorts[f.short]; ok {
+					return nil, nil, nil, fmt.Errorf("duplicate flag -%s in fields %s and %s", f.short, prev, f.field)
+				}
+				shorts[f.short] = f.field
+			}
+			flags = append(flags, f)
+			continue
+		}
+		if f.tail {
+			if tail != nil {
+				return nil, nil, nil, fmt.Errorf("multiple variadic positional fields %s and %s", tail.field, f.field)
+			}
+			tail = f
+			continue
+		}
+		if prev, ok := positions[f.arg]; ok {
+			return nil, nil, nil, fmt.Errorf("duplicate positional %d in fields %s and %s", f.arg, prev, f.field)
+		}
+		positions[f.arg] = f.field
+		fixed = append(fixed, f)
+	}
+
+	slices.SortFunc(fixed, func(a, b *flag) int {
+		return a.arg - b.arg
+	})
+	for i, f := range fixed {
+		if f.arg != i+1 {
+			return nil, nil, nil, fmt.Errorf("positional indices must be contiguous from 1; missing %d", i+1)
+		}
+	}
+	return flags, fixed, tail, nil
 }
 
 // flagName converts a Go field name to a kebab-case flag name.

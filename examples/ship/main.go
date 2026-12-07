@@ -1,9 +1,11 @@
 // Command ship is a complete quack example. It shows nested command groups,
-// typed flags, defaults, environment overrides, a custom parser, and help at
-// every level of the command tree.
+// typed flags, defaults, environment overrides, positional arguments, repeated
+// flags, a custom parser, a root action, shared embedded flags, context-aware
+// handlers, and help at every level.
 package main
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -12,41 +14,61 @@ import (
 
 const version = "0.1.0"
 
+// CommonArgs is embedded by the root action and commands that want the shared
+// verbose switch. Quack flattens exported embedded structs into flags.
+type CommonArgs struct {
+	Verbose quack.Bool `short:"v" long:"verbose" help:"enable verbose output"`
+}
+
+type rootArgs struct {
+	CommonArgs
+}
+
 func main() {
 	app := quack.NewApp("ship")
 	app.Help("Plan and apply service deployments without the YAML.")
 
+	app.Root(func(_ context.Context, _ *rootArgs) error {
+		fmt.Println("ship: choose a command, or run 'ship --help'.")
+		return nil
+	})
+
 	app.Group("deploy", func(g *quack.Group) {
 		g.Help("Plan, apply, and inspect deployments.")
-		g.Cmd("plan", func(args *planArgs) error {
+		g.Cmd("plan", func(_ context.Context, args *planArgs) error {
 			args.print()
 			return nil
 		})
-		g.Cmd("apply", func(args *applyArgs) error {
+		g.Cmd("apply", func(_ context.Context, args *applyArgs) error {
 			return args.apply()
 		})
-		g.Cmd("status", func(args *statusArgs) error {
+		g.Cmd("status", func(_ context.Context, args *statusArgs) error {
 			return args.print()
+		})
+		g.Cmd("targets", func(_ context.Context, args *targetsArgs) error {
+			args.print()
+			return nil
 		})
 	})
 
 	app.Group("config", func(g *quack.Group) {
 		g.Help("Inspect the effective configuration.")
-		g.Cmd("show", func(args *configArgs) error {
+		g.Cmd("show", func(_ context.Context, args *configArgs) error {
 			args.print()
 			return nil
 		})
 	})
 
-	app.Cmd("version", func(_ *versionArgs) error {
+	app.Cmd("version", func(_ context.Context, _ *versionArgs) error {
 		fmt.Printf("ship %s\n", version)
 		return nil
 	})
 
-	app.Run(nil)
+	app.Run(context.Background(), nil)
 }
 
 type planArgs struct {
+	CommonArgs
 	Service  quack.String   `short:"s" long:"service" default:"api" help:"service to deploy"`
 	Image    quack.String   `short:"i" long:"image" default:"ghcr.io/acme/api:latest" help:"image to run"`
 	Replicas quack.Int      `short:"r" long:"replicas" default:"3" help:"number of replicas"`
@@ -71,6 +93,7 @@ func (p *planArgs) print() {
 }
 
 type applyArgs struct {
+	CommonArgs
 	Service  quack.String   `short:"s" long:"service" default:"api" help:"service to deploy"`
 	Replicas quack.Int      `short:"r" long:"replicas" default:"3" help:"number of replicas"`
 	Timeout  quack.Duration `short:"t" long:"timeout" default:"30s" help:"rollout timeout"`
@@ -96,6 +119,7 @@ func (a *applyArgs) apply() error {
 }
 
 type statusArgs struct {
+	CommonArgs
 	Service quack.String `short:"s" long:"service" default:"api" help:"service to inspect"`
 	Format  quack.String `long:"format" default:"table" help:"output format (table or json)"`
 }
@@ -118,7 +142,23 @@ func (s *statusArgs) print() error {
 	return nil
 }
 
+type targetsArgs struct {
+	CommonArgs
+	Services []quack.String `arg:"+" help:"services to target"`
+}
+
+func (*targetsArgs) Help() string {
+	return "Print the services selected by positional targets."
+}
+
+func (t *targetsArgs) print() {
+	for _, service := range t.Services {
+		fmt.Println(service)
+	}
+}
+
 type configArgs struct {
+	CommonArgs
 	Region   quack.String `long:"region" default:"us-east-1" env:"SHIP_REGION" help:"default deployment region"`
 	Strategy Strategy     `long:"strategy" default:"rolling" env:"SHIP_STRATEGY" help:"default rollout strategy"`
 }

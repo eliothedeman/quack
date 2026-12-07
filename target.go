@@ -12,6 +12,25 @@ type Parsable interface {
 	Parse(raw string) error
 }
 
+// Bool is a boolean switch flag.
+type Bool bool
+
+// Parse implements Parsable.
+func (b *Bool) Parse(raw string) error {
+	v, err := strconv.ParseBool(raw)
+	if err != nil {
+		return err
+	}
+	*b = Bool(v)
+	return nil
+}
+
+// TypeName returns the placeholder used in help output.
+func (*Bool) TypeName() string { return "bool" }
+
+// IsBool marks the flag as taking no value.
+func (*Bool) IsBool() bool { return true }
+
 // Int is an int64 flag value.
 type Int int64
 

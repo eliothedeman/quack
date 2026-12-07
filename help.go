@@ -64,6 +64,17 @@ func helpWidth() int {
 }
 
 func (g *Group) doc() helpDoc {
+	doc := helpDoc{
+		usage:   g.name,
+		summary: g.help,
+	}
+
+	if g.root != nil {
+		if doc.summary == "" {
+			doc.summary = g.root.help
+		}
+	}
+
 	names := make([]string, 0, len(g.children)+len(g.commands))
 	for name := range g.children {
 		names = append(names, name)
@@ -82,14 +93,25 @@ func (g *Group) doc() helpDoc {
 		}
 		rows = append(rows, row{label: name, desc: g.children[name].help})
 	}
-
-	doc := helpDoc{
-		usage:   g.name,
-		summary: g.help,
-	}
 	if len(rows) > 0 {
 		doc.usage += " <command>"
 		doc.sections = append(doc.sections, helpSection{title: "Commands", rows: rows})
+	}
+
+	if g.root != nil {
+		if len(rows) == 0 && len(g.root.flags) > 0 {
+			doc.usage += " [flags]"
+		}
+		if args := g.root.argRows(); len(args) > 0 {
+			doc.sections = append(doc.sections, helpSection{title: "Arguments", rows: args})
+		}
+		if flags := g.root.flagRows(); len(flags) > 0 {
+			title := "Flags"
+			if len(rows) > 0 {
+				title = "Root flags"
+			}
+			doc.sections = append(doc.sections, helpSection{title: title, rows: flags})
+		}
 	}
 	return doc
 }
@@ -99,18 +121,30 @@ func (g *Group) fmtHelp() string {
 }
 
 func (c *cmdCtx) doc() helpDoc {
-	return helpDoc{
+	doc := helpDoc{
 		usage:   c.name + " [flags]",
 		summary: c.help,
-		sections: []helpSection{{
-			title: "Flags",
-			rows:  c.flagRows(),
-		}},
 	}
+	if args := c.argRows(); len(args) > 0 {
+		doc.sections = append(doc.sections, helpSection{title: "Arguments", rows: args})
+	}
+	doc.sections = append(doc.sections, helpSection{title: "Flags", rows: c.flagRows()})
+	return doc
 }
 
 func (c *cmdCtx) fmtHelp() string {
 	return c.doc().String()
+}
+
+func (c *cmdCtx) argRows() []row {
+	rows := make([]row, 0, len(c.pos)+1)
+	for _, f := range c.pos {
+		rows = append(rows, row{label: f.argLabel(), desc: f.description()})
+	}
+	if c.tail != nil {
+		rows = append(rows, row{label: c.tail.argLabel(), desc: c.tail.description()})
+	}
+	return rows
 }
 
 func (c *cmdCtx) flagRows() []row {
