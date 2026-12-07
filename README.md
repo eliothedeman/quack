@@ -3,240 +3,232 @@
 ![GoDoc](https://godoc.org/github.com/eliothedeman/quack?status.svg)
 ![Test](https://github.com/eliothedeman/quack/actions/workflows/test.yml/badge.svg)
 
-An interface driven cli lib for go.
+Build Go CLIs by declaring a command tree and a struct for each command's flags.
 
-## Overview
-
-Have you ever said
-
-> Why can't writing CLIs be as easy as defining a struct and writing a function?
-
-Then quack is for you.
-
-## Features
-
-- 🏗️ **Struct-based CLI** - Define commands using simple Go structs
-- 🎯 **Positional arguments** - Use `arg:"1"`, `arg:"2"` tags for positional args
-- 🔁 **Repeated arguments** - Slices are automatically treated as variadic
-- 🏷️ **Named options** - Support for short (`-f`) and long (`--file`) flags
-- 🪆 **Nested sub-commands** - Easy command hierarchies
-- 🔌 **Multiple frameworks** - Works with [Cobra](https://github.com/spf13/cobra) and [urfave/cli](https://github.com/urfave/cli) v2
-
-## Framework Support
-
-### Integration with [spf13/cobra](https://github.com/spf13/cobra)
-The `BindCobra` API creates a `cobra.Command` from the given structure. This allows for easy integration
-with existing CLIs that use this framework.
-
-```go
-cmd, err := quack.BindCobra("myapp", new(MyCommand))
-```
-
-### Integration with [urfave/cli](https://github.com/urfave/cli) v3
-The `BindUrfave` API creates a `cli.Command` from the given structure, providing seamless integration
-with urfave/cli v3.
-
-```go
-cmd, err := quack.BindUrfave("myapp", new(MyCommand))
-```
-
-For urfave-specific features like accessing the `*cli.Command`, your command can implement the `UrfaveCommand` interface:
-
-```go
-type MyCmd struct {
-    Name string
-}
-
-func (m *MyCmd) Run(ctx context.Context, cmd *cli.Command) error {
-    // Access urfave-specific command features
-    fmt.Println(cmd.Name)
-    return nil
-}
-```
-
-### Other framework support
-Both Cobra and urfave/cli v3 are now fully supported! Feel free to file an issue if you'd like support for additional frameworks.
-
-## Examples
-
-### A simple command
-
-_main.go_
-
-```go
-type ToHex struct {
-	Input int
-}
-
-func (t ToHex) Run() {
-	fmt.Printf("%x", t.Input)
-}
-
-func main() {
-	quack.MustBind("tohex", new(ToHex)).Execute()
-}
-```
-
-Can now be run
-
-```
-go run main.go --input 12334
-302e
-```
-
-### Positional arguments
-
-Use the `arg` tag to specify positional arguments:
-
-```go
-type CopyCmd struct {
-	Source string `arg:"1"`
-	Target string `arg:"2"`
-}
-
-func (c *CopyCmd) Run([]string) {
-	fmt.Printf("Copying %s to %s\n", c.Source, c.Target)
-}
-
-func main() {
-	quack.MustBind("copy", new(CopyCmd)).Execute()
-}
-```
+## Install
 
 ```bash
-$ go run main.go copy source.txt target.txt
-Copying source.txt to target.txt
+go get github.com/eliothedeman/quack
 ```
 
-### Repeated arguments (slices)
-
-Slices are automatically treated as variadic arguments:
-
-```go
-type CompileCmd struct {
-	Files []string `arg:"1"`  // Consumes all remaining args
-}
-
-func (c *CompileCmd) Run([]string) {
-	fmt.Printf("Compiling: %v\n", c.Files)
-}
-```
-
-```bash
-$ go run main.go compile file1.go file2.go file3.go
-Compiling: [file1.go file2.go file3.go]
-```
-
-### Mixed flags and positional args
-
-```go
-type BuildCmd struct {
-	Verbose bool     `short:"v" help:"Enable verbose output"`
-	Output  string   `short:"o" help:"Output file"`
-	Files   []string `arg:"1" help:"Source files"`
-}
-
-func (b *BuildCmd) Run([]string) {
-	if b.Verbose {
-		fmt.Printf("Building %v -> %s\n", b.Files, b.Output)
-	}
-	// ... build logic
-}
-```
-
-```bash
-$ go run main.go build -v -o app.bin main.go utils.go
-Building [main.go utils.go] -> app.bin
-```
-
-### Repeated flags
-
-Slices work as flags too:
-
-```go
-type ServerCmd struct {
-	Port    int      `short:"p" default:"8080"`
-	Allowed []string `short:"a" help:"Allowed IPs"`
-}
-```
-
-```bash
-$ go run main.go server -a 192.168.1.1 -a 10.0.0.1
-```
-
-### A simple set of sub commands
-
-_examples/deeply_nested/main.go_
+## Quick start
 
 ```go
 package main
 
-import "github.com/eliothedeman/quack"
+import (
+	"context"
+	"fmt"
 
-type a struct {
+	"github.com/eliothedeman/quack"
+)
+
+type greetArgs struct {
+	Name  quack.String `short:"n" long:"name" default:"world" help:"who to greet"`
+	Times quack.Int    `short:"t" long:"times" default:"1" help:"how many greetings"`
 }
 
-func (a) SubCommands() quack.Map {
-        return quack.Map{
-                "b": new(b),
-        }
-}
-
-type b struct {
-}
-
-func (b) SubCommands() quack.Map {
-        return quack.Map{
-                "c": new(c),
-        }
-}
-
-type c struct {
-        XX string `default:"YYY" short:"x"`
-        Y  int    `help:"this is a help message"`
-        Z  bool   `default:"true"`
-}
-
-func (c) Run([]string) {
-
-}
-
-func (c) Help() string {
-	return "the nested c command"
-}
+func (*greetArgs) Help() string { return "Greet someone." }
 
 func main() {
-	quack.MustBind("nested", new(a))
+	app := quack.NewApp("greet")
+	app.Help("A tiny greeting CLI.")
+	app.Cmd("hello", func(_ context.Context, args *greetArgs) error {
+		for range args.Times.As[int]() {
+			fmt.Printf("Hello, %s!\n", args.Name)
+		}
+		return nil
+	})
+	app.Run(context.Background(), nil)
+}
+```
+
+```text
+$ greet hello
+Hello, world!
+
+$ greet hello -n Ada -t 2
+Hello, Ada!
+Hello, Ada!
+
+$ greet hello --help
+Usage: hello [flags]
+
+Greet someone.
+
+Flags:
+  -n, --name <string>  who to greet [default: "world"]
+  -t, --times <int>    how many greetings [default: 1]
+  -h, --help           Show help
+```
+
+## Command groups
+
+`Group` adds a nested command group. `Help` sets the description shown in the parent's command list.
+
+```go
+app.Group("remote", func(g *quack.Group) {
+	g.Help("Manage remotes.")
+	g.Cmd("add", func(ctx context.Context, args *remoteAddArgs) error {
+		// add the remote
+		return nil
+	})
+})
+```
+
+A command is selected by the first non-flag argument at each level, so the example above is invoked as `greet remote add`.
+
+## Flags
+
+Flags come from exported fields on the command struct. Any type implementing `Parsable` works; the built-ins are `quack.String`, `quack.Int`, `quack.Float`, `quack.Duration`, and `quack.Bool`.
+
+| Tag | Meaning |
+| --- | --- |
+| `short:"n"` | Single-character alias. |
+| `long:"name"` | Long name. Defaults to the kebab-case field name (`HTTPPort` → `--http-port`). |
+| `help:"..."` | Description shown in help. |
+| `default:"..."` | Value parsed before command-line flags. |
+| `env:"APP_NAME"` | Environment variable used when the flag is not provided explicitly. |
+| `required:"true"` | The flag must be provided explicitly. Cannot be combined with `default` or `env`. |
+
+Values apply in this order: explicit flag, then environment variable, then default.
+
+```go
+type deployArgs struct {
+	Service  quack.String   `short:"s" long:"service" default:"api" help:"service to deploy"`
+	Replicas quack.Int      `long:"replicas" default:"3" help:"number of replicas"`
+	Timeout  quack.Duration `long:"timeout" default:"30s" help:"rollout timeout"`
+	Region   quack.String   `long:"region" env:"SHIP_REGION" default:"us-east-1" help:"target region"`
+	Verbose  quack.Bool     `short:"v" long:"verbose" help:"verbose output"`
+}
+```
+
+Flags accept `--name value`, `--name=value`, `-n value`, and `-n=value`. Bool flags are switches: `--verbose` or `--verbose=false`; a following token is not consumed. `--` stops flag parsing.
+
+### Repeated flags
+
+Slice fields become repeatable flags. Each occurrence contributes one value:
+
+```go
+Tags []quack.String `short:"t" long:"tag" help:"tag to apply"`
+```
+
+```text
+deploy --tag blue --tag stable
+```
+
+`default` and `env` supply one initial value; the first explicit flag replaces it, and later occurrences append.
+
+## Positional arguments
+
+Use `arg` to bind positionals on the command struct:
+
+```go
+type copyArgs struct {
+	Source quack.String   `arg:"1" help:"source file"`
+	Target quack.String   `arg:"2" help:"target file"`
+	Extra  []quack.String `arg:"*" help:"additional files"`
+}
+```
+
+| Tag | Meaning |
+| --- | --- |
+| `arg:"N"` | Fixed positional at 1-based index N. Scalar only. |
+| `arg:"*"` | Zero or more remaining positionals. Slice only. |
+| `arg:"+"` | One or more remaining positionals. Slice only. |
+
+Fixed indices must be contiguous from 1. There can be at most one `*` or `+` field, and it consumes the tail after the fixed positions. Extra positionals error if no tail is declared. `--` sends everything after it to the positional arguments.
+
+Positionals reject `long`, `short`, `default`, `env`, and `required`; `arg:"+"` is implicitly required.
+
+## Shared flags and root actions
+
+Shared flags are not inherited implicitly. To make a set of flags available to multiple commands, embed an exported struct in each arg struct:
+
+```go
+type CommonArgs struct {
+	Verbose quack.Bool `short:"v" long:"verbose" help:"verbose output"`
 }
 
+type deployArgs struct {
+	CommonArgs
+	Service quack.String `long:"service" default:"api"`
+}
 ```
 
-```
-go run examples/deeply_nested/main.go b -h
-Usage:    b <cmd> [args]
-      c the nested c command
+`Root` adds an optional action that runs when no subcommand is selected:
 
+```go
+type rootArgs struct {
+	CommonArgs
+}
 
-go run examples/deeply_nested/main.go b c -h
-Usage:    c [args]
-        the nested c command
-Flags:
-             --z         (default=true)
-Options:
-         -x, --xx string (default='YYY')
-             --y  int    (default=0)     this is a help message
+app.Root(func(ctx context.Context, args *rootArgs) error {
+	fmt.Println("choose a command")
+	return nil
+})
 ```
 
-## Available Struct Tags
+Root flags apply only to the root action. Commands get the shared flags by embedding `CommonArgs`; flags are not parsed before the command. If no root action exists, running with no arguments prints help.
 
-| Tag | Description | Example |
-|-----|-------------|---------|
-| `arg:"N"` | Positional argument at position N (1-indexed) | `arg:"1"` |
-| `short:"x"` | Short flag name | `short:"v"` for `-v` |
-| `long:"name"` | Long flag name (auto-generated from field name if not specified) | `long:"verbose"` |
-| `default:"value"` | Default value | `default:"8080"` |
-| `help:"text"` | Help text for the option | `help:"Port to listen on"` |
-| `ignore:""` | Ignore this field | `ignore:""` |
+## Custom types
 
-**Note:** Slice types are automatically treated as repeated/variadic - no special tag needed!
+Implement `Parsable` to define your own flag values. An optional `TypeName()` method controls the placeholder shown in help.
 
+```go
+type Strategy string
+
+func (s *Strategy) Parse(raw string) error {
+	switch raw {
+	case "rolling", "bluegreen", "canary":
+		*s = Strategy(raw)
+		return nil
+	}
+	return fmt.Errorf("unknown strategy %q", raw)
+}
+
+func (*Strategy) TypeName() string { return "mode" }
+```
+
+With that field, help renders `--strategy <mode>`.
+
+## Validation
+
+Implement `Validate() error` on the command struct. It runs after flags, defaults, environment values, positionals, and required checks, and before the command function:
+
+```go
+func (a *deployArgs) Validate() error {
+	if a.Replicas.As[int]() < 1 {
+		return fmt.Errorf("replicas must be positive")
+	}
+	return nil
+}
+```
+
+## Context and errors
+
+Command functions receive a `context.Context`. `RunE` returns errors; `Run` prints the error to stderr and exits with status 1:
+
+```go
+if err := app.RunE(ctx, nil); err != nil {
+	log.Fatal(err)
+}
+```
+
+## Example
+
+[`examples/ship`](examples/ship/main.go) is a complete deployment-planner example covering nested groups, typed and repeated flags, positionals, defaults, environment overrides, shared embedded flags, a root action, a custom parser, generated help, context, and command errors.
+
+```bash
+go run ./examples/ship --help
+go run ./examples/ship deploy plan -s billing -r 5 --cpu 0.75 -t 45s --strategy canary
+go run ./examples/ship deploy targets api web billing
+SHIP_REGION=eu-west-1 go run ./examples/ship deploy plan --strategy canary
+```
+
+## Limitations
+
+- Plain Go types (`string`, `int`, `bool`, slices of those) are not bound automatically; use the `quack` types or a custom `Parsable`.
+- Positionals have no defaults or environment-variable sources.
+- No short-flag clusters (`-vv`), attached short values (`-nfoo`), or `--no-*` negation.
+- No command aliases, hidden commands/flags, shell completion, or man-page generation.

@@ -12,7 +12,4 @@
 *.out
 
 # Example binaries
-/examples/*/ls
-/examples/*/nested
-/examples/*/example
-/examples/*/urfave
+/ship
