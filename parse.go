@@ -51,16 +51,16 @@ func (c *cmdCtx) parse(args argList) (argList, error) {
 	return rest, nil
 }
 
-func (c *cmdCtx) findFlag(name string) *Flag {
+func (c *cmdCtx) findFlag(name string) *flag {
 	for _, f := range c.flags {
-		if f.MatchesArg(name) {
+		if f.matchesArg(name) {
 			return f
 		}
 	}
 	return nil
 }
 
-func (f *Flag) applyDefault() error {
+func (f *flag) applyDefault() error {
 	if f.rawDefault == "" {
 		return nil
 	}
@@ -70,7 +70,7 @@ func (f *Flag) applyDefault() error {
 	return nil
 }
 
-func (f *Flag) applyEnv() error {
+func (f *flag) applyEnv() error {
 	if f.env == "" {
 		return nil
 	}
@@ -84,7 +84,7 @@ func (f *Flag) applyEnv() error {
 	return nil
 }
 
-func (f *Flag) name() string {
+func (f *flag) name() string {
 	if f.long != "" {
 		return "--" + f.long
 	}

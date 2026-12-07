@@ -5,9 +5,9 @@ import (
 	"time"
 )
 
-// FuzzDurationParse checks that Duration.Parse agrees with time.ParseDuration,
-// both on the returned error and on the assigned duration value (which is zero
-// whenever parsing fails).
+// FuzzDurationParse checks that Duration.Parse agrees with time.ParseDuration.
+// On success the parsed value is assigned; on failure the fresh target stays
+// zero.
 func FuzzDurationParse(f *testing.F) {
 	seeds := []string{
 		"",

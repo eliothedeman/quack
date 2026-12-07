@@ -115,7 +115,7 @@ func (c *cmdCtx) fmtHelp() string {
 
 func (c *cmdCtx) flagRows() []row {
 	flags := slices.Clone(c.flags)
-	slices.SortFunc(flags, func(a, b *Flag) int {
+	slices.SortFunc(flags, func(a, b *flag) int {
 		return strings.Compare(a.sortKey(), b.sortKey())
 	})
 

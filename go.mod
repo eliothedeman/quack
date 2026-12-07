@@ -5,7 +5,6 @@ go 1.27
 require (
 	github.com/eliothedeman/check v0.3.0
 	github.com/fatih/color v1.19.0
-	github.com/urfave/cli/v3 v3.13.0
 	golang.org/x/exp v0.0.0-20260908205506-85c1c2202aba
 	golang.org/x/term v0.48.0
 )

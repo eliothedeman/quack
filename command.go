@@ -3,12 +3,14 @@ package quack
 import (
 	"fmt"
 	"reflect"
+	"strings"
+	"unicode"
 )
 
 type cmdCtx struct {
 	name  string
 	help  string
-	flags []*Flag
+	flags []*flag
 	fn    func([]string) error
 }
 
@@ -29,31 +31,26 @@ func (c *cmdCtx) run(args argList) error {
 }
 
 func extractCommand[T any](name string, t *T) (*cmdCtx, error) {
-	vPtr := reflect.ValueOf(t)
-	v := vPtr.Elem()
+	v := reflect.ValueOf(t).Elem()
 	tp := v.Type()
 	if tp.Kind() != reflect.Struct {
-		return nil, fmt.Errorf("Only structures are supported %T", t)
+		return nil, fmt.Errorf("only structs can be commands, got %T", t)
 	}
-	cmd := &cmdCtx{
-		name: name,
-	}
+
+	cmd := &cmdCtx{name: name}
 	if h, ok := any(t).(helper); ok {
 		cmd.help = h.Help()
 	}
 
 	for i := range tp.NumField() {
-		f := extractField(tp.Field(i), v.Field(i))
-		if f != nil {
+		if f := extractField(tp.Field(i), v.Field(i)); f != nil {
 			cmd.flags = append(cmd.flags, f)
 		}
 	}
-
 	return cmd, nil
 }
 
-func extractField(sf reflect.StructField, v reflect.Value) *Flag {
-
+func extractField(sf reflect.StructField, v reflect.Value) *flag {
 	if !sf.IsExported() {
 		return nil
 	}
@@ -62,12 +59,42 @@ func extractField(sf reflect.StructField, v reflect.Value) *Flag {
 		return nil
 	}
 
-	return &Flag{
-		long:       sf.Tag.Get("long"),
+	long := sf.Tag.Get("long")
+	if long == "" {
+		long = flagName(sf.Name)
+	}
+
+	return &flag{
+		long:       long,
 		short:      sf.Tag.Get("short"),
+		help:       sf.Tag.Get("help"),
 		rawDefault: sf.Tag.Get("default"),
 		env:        sf.Tag.Get("env"),
-		help:       sf.Tag.Get("help"),
 		target:     p,
 	}
+}
+
+// flagName converts a Go field name to a kebab-case flag name.
+func flagName(field string) string {
+	runes := []rune(field)
+	var b strings.Builder
+
+	for i, r := range runes {
+		switch {
+		case r == '_':
+			b.WriteByte('-')
+		case unicode.IsUpper(r):
+			if i > 0 {
+				prev := runes[i-1]
+				nextIsLower := i+1 < len(runes) && unicode.IsLower(runes[i+1])
+				if prev != '-' && prev != '_' && (unicode.IsLower(prev) || unicode.IsDigit(prev) || nextIsLower) {
+					b.WriteByte('-')
+				}
+			}
+			b.WriteRune(unicode.ToLower(r))
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }

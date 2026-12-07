@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-type Flag struct {
+type flag struct {
 	long       string
 	short      string
 	help       string
@@ -19,7 +19,7 @@ type typer interface {
 }
 
 // label is how the flag appears in the left hand column of help output.
-func (f *Flag) label() string {
+func (f *flag) label() string {
 	var name string
 	switch {
 	case f.short != "" && f.long != "":
@@ -40,14 +40,14 @@ func (f *Flag) label() string {
 	return name
 }
 
-func (f *Flag) sortKey() string {
+func (f *flag) sortKey() string {
 	if f.long != "" {
 		return f.long
 	}
 	return f.short
 }
 
-func (f *Flag) description() string {
+func (f *flag) description() string {
 	parts := make([]string, 0, 3)
 	if f.help != "" {
 		parts = append(parts, f.help)
@@ -61,34 +61,20 @@ func (f *Flag) description() string {
 	return strings.Join(parts, " ")
 }
 
-func (f *Flag) defaultText() string {
+func (f *flag) defaultText() string {
 	if f.typeName() == "string" {
 		return fmt.Sprintf("[default: %q]", f.rawDefault)
 	}
 	return fmt.Sprintf("[default: %s]", f.rawDefault)
 }
 
-func (f *Flag) typeName() string {
+func (f *flag) typeName() string {
 	if t, ok := f.target.(typer); ok {
 		return t.TypeName()
 	}
 	return ""
 }
 
-func (f *Flag) Repeated() bool {
-	return false
-}
-
-func (f *Flag) Required() bool {
-	return f.rawDefault == ""
-}
-
-func (f *Flag) MatchesArg(name string) bool {
-	if f.long == name {
-		return true
-	}
-	if f.short == name {
-		return true
-	}
-	return false
+func (f *flag) matchesArg(name string) bool {
+	return f.long == name || f.short == name
 }

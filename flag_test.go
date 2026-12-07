@@ -1,74 +1,104 @@
 package quack
 
 import (
-	"errors"
-	"strconv"
 	"testing"
-
-	"github.com/eliothedeman/check"
+	"time"
 )
 
-type ptr[T any, TP interface {
-	*T
-	Parsable
-}] struct {
-	inner T
-}
-
-type basicCase[T comparable] struct {
-	name  string
-	input string
-	want  T
-	err   error
-}
-
-func (b basicCase[T]) run(t *testing.T) {
-	t.Run(b.name, func(t *testing.T) {
-		var x T
-		err := any(&x).(Parsable).Parse(b.input)
-		if !errors.Is(err, errors.Unwrap(b.err)) {
-			t.Errorf("Unexpected error type '%s' want '%s'", err, b.err)
-		}
-		check.Eq(x, b.want)
-	})
-}
-func errSyntax() error {
-	return &strconv.NumError{
-		Func: "strconv.ParseInt",
-		Err:  strconv.ErrSyntax,
+func TestIntParse(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		want    Int
+		wantErr bool
+	}{
+		{"zero", "0", 0, false},
+		{"negative", "-12", -12, false},
+		{"empty", "", 0, true},
+		{"float", "0.1", 0, true},
 	}
-
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Int(99)
+			err := got.Parse(tt.raw)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Parse(%q) error = %v, wantErr %t", tt.raw, err, tt.wantErr)
+			}
+			want := tt.want
+			if tt.wantErr {
+				want = 99
+			}
+			if got != want {
+				t.Fatalf("Parse(%q) = %d, want %d", tt.raw, got, want)
+			}
+		})
+	}
 }
 
-func TestParseBasicTypes(t *testing.T) {
-	tests := []basicCase[Int]{
-		{
-			"empty",
-			"",
-			Int(0),
-			errSyntax(),
-		},
-		{
-			"one",
-			"1",
-			Int(1),
-			nil,
-		},
-		{
-			"float",
-			"0.1",
-			Int(0),
-			errSyntax(),
-		},
-		{
-			"float",
-			"0.1",
-			Int(0),
-			errSyntax(),
-		},
+func TestFloatParse(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		want    Float
+		wantErr bool
+	}{
+		{"decimal", "1.5", 1.5, false},
+		{"negative", "-2", -2, false},
+		{"empty", "", 0, true},
+		{"text", "nope", 0, true},
 	}
-	for _, tc := range tests {
-		tc.run(t)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Float(99)
+			err := got.Parse(tt.raw)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Parse(%q) error = %v, wantErr %t", tt.raw, err, tt.wantErr)
+			}
+			want := tt.want
+			if tt.wantErr {
+				want = 99
+			}
+			if got != want {
+				t.Fatalf("Parse(%q) = %v, want %v", tt.raw, got, want)
+			}
+		})
 	}
+}
 
+func TestStringParse(t *testing.T) {
+	got := String("old")
+	if err := got.Parse("new value"); err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if got != "new value" {
+		t.Fatalf("Parse = %q, want %q", got, "new value")
+	}
+}
+
+func TestDurationParse(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		want    Duration
+		wantErr bool
+	}{
+		{"hours", "1h30m", Duration(90 * time.Minute), false},
+		{"invalid", "1d", 0, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Duration(99)
+			err := got.Parse(tt.raw)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Parse(%q) error = %v, wantErr %t", tt.raw, err, tt.wantErr)
+			}
+			want := tt.want
+			if tt.wantErr {
+				want = 99
+			}
+			if got != want {
+				t.Fatalf("Parse(%q) = %v, want %v", tt.raw, got, want)
+			}
+		})
+	}
 }
