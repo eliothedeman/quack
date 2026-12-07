@@ -1,23 +1,13 @@
 package main
 
-import "github.com/eliothedeman/quack"
+import (
+	"github.com/eliothedeman/quack"
+)
 
 type a struct {
 }
 
-func (a) SubCommands() quack.Map {
-	return quack.Map{
-		"b": new(b),
-	}
-}
-
 type b struct {
-}
-
-func (b) SubCommands() quack.Map {
-	return quack.Map{
-		"c": new(c),
-	}
 }
 
 type c struct {
@@ -26,15 +16,15 @@ type c struct {
 	Z  bool   `default:"true"`
 }
 
-func (c) Run([]string) {
-
-}
-
 func (c) Help() string {
 	return "the nested c command"
 }
 
 func main() {
-	cmd, _ := quack.BindCobra("nested", new(a))
-	cmd.Execute()
+	g := quack.NewApp("a")
+	g.Help("This is the root command").Group("b", func(g *quack.Group) {
+		g.Cmd("c", func(args *c) error {
+			return nil
+		})
+	}).Run(nil)
 }

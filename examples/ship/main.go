@@ -1,0 +1,156 @@
+// Command ship is a complete quack example. It shows nested command groups,
+// typed flags, defaults, environment overrides, a custom parser, and help at
+// every level of the command tree.
+package main
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/eliothedeman/quack"
+)
+
+const version = "0.1.0"
+
+func main() {
+	app := quack.NewApp("ship")
+	app.Help("Plan and apply service deployments without the YAML.")
+
+	app.Group("deploy", func(g *quack.Group) {
+		g.Help("Plan, apply, and inspect deployments.")
+		g.Cmd("plan", func(args *planArgs) error {
+			args.print()
+			return nil
+		})
+		g.Cmd("apply", func(args *applyArgs) error {
+			return args.apply()
+		})
+		g.Cmd("status", func(args *statusArgs) error {
+			return args.print()
+		})
+	})
+
+	app.Group("config", func(g *quack.Group) {
+		g.Help("Inspect the effective configuration.")
+		g.Cmd("show", func(args *configArgs) error {
+			args.print()
+			return nil
+		})
+	})
+
+	app.Cmd("version", func(_ *versionArgs) error {
+		fmt.Printf("ship %s\n", version)
+		return nil
+	})
+
+	app.Run(nil)
+}
+
+type planArgs struct {
+	Service  quack.String   `short:"s" long:"service" default:"api" help:"service to deploy"`
+	Image    quack.String   `short:"i" long:"image" default:"ghcr.io/acme/api:latest" help:"image to run"`
+	Replicas quack.Int      `short:"r" long:"replicas" default:"3" help:"number of replicas"`
+	CPU      quack.Float    `short:"c" long:"cpu" default:"0.5" help:"CPU limit per replica"`
+	Timeout  quack.Duration `short:"t" long:"timeout" default:"30s" help:"rollout timeout"`
+	Strategy Strategy       `long:"strategy" default:"rolling" help:"rollout strategy (rolling, bluegreen, or canary)"`
+	Region   quack.String   `long:"region" default:"us-east-1" env:"SHIP_REGION" help:"target region"`
+}
+
+func (*planArgs) Help() string {
+	return "Show what would be deployed, without changing anything."
+}
+
+func (p *planArgs) print() {
+	fmt.Printf("Plan for %s\n\n", p.Service)
+	fmt.Printf("  %-9s %s\n", "image", p.Image)
+	fmt.Printf("  %-9s %s\n", "region", p.Region)
+	fmt.Printf("  %-9s %d\n", "replicas", p.Replicas.As[int]())
+	fmt.Printf("  %-9s %.2f\n", "cpu", float64(p.CPU))
+	fmt.Printf("  %-9s %s\n", "timeout", time.Duration(p.Timeout))
+	fmt.Printf("  %-9s %s\n", "strategy", p.Strategy)
+}
+
+type applyArgs struct {
+	Service  quack.String   `short:"s" long:"service" default:"api" help:"service to deploy"`
+	Replicas quack.Int      `short:"r" long:"replicas" default:"3" help:"number of replicas"`
+	Timeout  quack.Duration `short:"t" long:"timeout" default:"30s" help:"rollout timeout"`
+	Strategy Strategy       `long:"strategy" default:"rolling" help:"rollout strategy (rolling, bluegreen, or canary)"`
+}
+
+func (*applyArgs) Help() string {
+	return "Roll out the current image with a new strategy."
+}
+
+func (a *applyArgs) apply() error {
+	replicas := a.Replicas.As[int]()
+	if replicas > 10 {
+		return fmt.Errorf("refusing to apply: %d replicas exceeds the demo limit of 10", replicas)
+	}
+
+	fmt.Printf("Applied %s\n\n", a.Service)
+	fmt.Printf("  %-9s %d\n", "replicas", replicas)
+	fmt.Printf("  %-9s %s\n", "strategy", a.Strategy)
+	fmt.Printf("  %-9s %s\n", "timeout", time.Duration(a.Timeout))
+	fmt.Println("\nDone. This is a demo; nothing was actually deployed.")
+	return nil
+}
+
+type statusArgs struct {
+	Service quack.String `short:"s" long:"service" default:"api" help:"service to inspect"`
+	Format  quack.String `long:"format" default:"table" help:"output format (table or json)"`
+}
+
+func (*statusArgs) Help() string {
+	return "Show the current state of a service."
+}
+
+func (s *statusArgs) print() error {
+	switch string(s.Format) {
+	case "table":
+		fmt.Printf("Service: %s\n", s.Service)
+		fmt.Println("Ready:   2/3")
+		fmt.Println("Version: 2026.12.06")
+	case "json":
+		fmt.Printf("{\"service\":%q,\"ready\":2,\"desired\":3}\n", s.Service)
+	default:
+		return fmt.Errorf("unknown format %q (want table or json)", s.Format)
+	}
+	return nil
+}
+
+type configArgs struct {
+	Region   quack.String `long:"region" default:"us-east-1" env:"SHIP_REGION" help:"default deployment region"`
+	Strategy Strategy     `long:"strategy" default:"rolling" env:"SHIP_STRATEGY" help:"default rollout strategy"`
+}
+
+func (*configArgs) Help() string {
+	return "Show the effective configuration."
+}
+
+func (c *configArgs) print() {
+	fmt.Printf("%-9s %s\n", "region", c.Region)
+	fmt.Printf("%-9s %s\n", "strategy", c.Strategy)
+}
+
+type versionArgs struct{}
+
+func (*versionArgs) Help() string {
+	return "Print the ship version."
+}
+
+// Strategy is a custom quack type. Parse validates user input and TypeName
+// chooses the placeholder shown in help.
+type Strategy string
+
+func (s *Strategy) Parse(raw string) error {
+	switch raw {
+	case "rolling", "bluegreen", "canary":
+		*s = Strategy(raw)
+		return nil
+	}
+	return fmt.Errorf("unknown strategy %q (want rolling, bluegreen, or canary)", raw)
+}
+
+func (*Strategy) TypeName() string {
+	return "mode"
+}
