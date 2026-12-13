@@ -24,8 +24,8 @@ import (
 )
 
 type greetArgs struct {
-	Name  quack.String `short:"n" long:"name" default:"world" help:"who to greet"`
-	Times quack.Int    `short:"t" long:"times" default:"1" help:"how many greetings"`
+	Name  string `short:"n" long:"name" default:"world" help:"who to greet"`
+	Times int    `short:"t" long:"times" default:"1" help:"how many greetings"`
 }
 
 func (*greetArgs) Help() string { return "Greet someone." }
@@ -82,7 +82,7 @@ The first argument at each level must be the command; flags follow it. There are
 
 ## Flags
 
-Flags come from exported fields on the command struct. Any type implementing `Parsable`, `flag.Value`, or `encoding.TextUnmarshaler` works; the built-ins are `quack.String`, `quack.Int`, `quack.Float`, `quack.Duration`, and `quack.Bool`.
+Flags come from exported fields on the command struct. Primitive Go types bind directly: `string`, `bool`, every signed and unsigned integer kind, `float32`, `float64`, and `time.Duration` (parsed as Go duration syntax such as `30s` or `1h30m`). Slices of those primitives become repeatable flags. Any other type must implement `Parsable`, `flag.Value`, or `encoding.TextUnmarshaler`. The `quack.String`, `quack.Int`, `quack.Float`, `quack.Duration`, and `quack.Bool` aliases remain available and parse the same way.
 
 | Tag | Meaning |
 | --- | --- |
@@ -97,11 +97,11 @@ Values apply in this order: explicit flag, then environment variable, then defau
 
 ```go
 type deployArgs struct {
-	Service  quack.String   `short:"s" long:"service" default:"api" help:"service to deploy"`
-	Replicas quack.Int      `long:"replicas" default:"3" help:"number of replicas"`
-	Timeout  quack.Duration `long:"timeout" default:"30s" help:"rollout timeout"`
-	Region   quack.String   `long:"region" env:"SHIP_REGION" default:"us-east-1" help:"target region"`
-	Verbose  quack.Bool     `short:"v" long:"verbose" help:"verbose output"`
+	Service  string        `short:"s" long:"service" default:"api" help:"service to deploy"`
+	Replicas int           `long:"replicas" default:"3" help:"number of replicas"`
+	Timeout  time.Duration `long:"timeout" default:"30s" help:"rollout timeout"`
+	Region   string        `long:"region" env:"SHIP_REGION" default:"us-east-1" help:"target region"`
+	Verbose  bool          `short:"v" long:"verbose" help:"verbose output"`
 }
 ```
 
@@ -112,7 +112,7 @@ Flags accept `--name value`, `--name=value`, `-n value`, and `-n=value`. Bool fl
 Slice fields become repeatable flags. Each occurrence contributes one value:
 
 ```go
-Tags []quack.String `short:"t" long:"tag" help:"tag to apply"`
+Tags []string `short:"t" long:"tag" help:"tag to apply"`
 ```
 
 ```text
@@ -127,9 +127,9 @@ Use `arg` to bind positionals on the command struct:
 
 ```go
 type copyArgs struct {
-	Source quack.String   `arg:"1" help:"source file"`
-	Target quack.String   `arg:"2" help:"target file"`
-	Extra  []quack.String `arg:"*" help:"additional files"`
+	Source string   `arg:"1" help:"source file"`
+	Target string   `arg:"2" help:"target file"`
+	Extra  []string `arg:"*" help:"additional files"`
 }
 ```
 
@@ -149,7 +149,7 @@ Shared flags are not inherited implicitly. To make a set of flags available to m
 
 ```go
 type CommonArgs struct {
-	Verbose quack.Bool `short:"v" long:"verbose" help:"verbose output"`
+	Verbose bool `short:"v" long:"verbose" help:"verbose output"`
 }
 
 type deployArgs struct {
@@ -234,6 +234,8 @@ func (l *level) Set(raw string) error {
 
 `Parsable` wins when a type implements several interfaces. `TypeName()` still controls the help placeholder. Stateful `flag.Value` fields are reset to their zero value (or via a `Reset()` method) before defaults, environment values, and the first explicit flag are applied.
 
+The primitive binder is the fallback: a named type with a primitive underlying type, such as `type Port int`, parses as that primitive unless it implements one of the interfaces above.
+
 ## Validation
 
 Implement `Validate() error` on the command struct. It runs after flags, defaults, environment values, positionals, and required checks, and before the command function:
@@ -272,7 +274,6 @@ SHIP_REGION=eu-west-1 go run ./examples/ship deploy plan --strategy canary
 
 ## Limitations
 
-- Plain Go types (`string`, `int`, `bool`, slices of those) are not bound automatically; use the `quack` types or a type implementing `Parsable`, `flag.Value`, or `encoding.TextUnmarshaler`.
 - Positionals have no defaults or environment-variable sources.
 - No short-flag clusters (`-vv`), attached short values (`-nfoo`), or `--no-*` negation.
 - No command aliases, hidden commands/flags, shell completion, or man-page generation.
