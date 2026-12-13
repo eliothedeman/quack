@@ -10,8 +10,6 @@ import (
 	"unicode"
 )
 
-var parsableType = reflect.TypeOf((*Parsable)(nil)).Elem()
-
 type cmdCtx struct {
 	name   string
 	help   string
@@ -208,18 +206,38 @@ func extractPositional(sf reflect.StructField, v reflect.Value, raw, help string
 }
 
 func bindField(sf reflect.StructField, v reflect.Value) (func(string) error, func(), string, bool, bool, error) {
+	if !v.CanAddr() {
+		return nil, nil, "", false, false, fmt.Errorf("field %s: value is not addressable", sf.Name)
+	}
+
+	p := v.Addr().Interface()
+	if kind := classifyValue(p); kind != valueNone {
+		set := func(raw string) error { return parseInto(p, raw) }
+		reset := func() {}
+		if kind == valueFlag {
+			reset = func() {
+				if r, ok := p.(resetter); ok {
+					r.Reset()
+					return
+				}
+				v.Set(reflect.Zero(v.Type()))
+			}
+		}
+		return set, reset, typeNameOf(p), false, isBoolValue(p), nil
+	}
+
 	if v.Kind() == reflect.Slice {
 		elem := v.Type().Elem()
-		if elem.Kind() == reflect.Slice {
-			return nil, nil, "", false, false, fmt.Errorf("field %s: nested slices are not supported", sf.Name)
+		probe := reflect.New(elem).Interface()
+		if classifyValue(probe) == valueNone {
+			return nil, nil, "", false, false, fmt.Errorf(
+				"field %s: []%s elements do not implement Parsable, flag.Value, or encoding.TextUnmarshaler",
+				sf.Name, elem,
+			)
 		}
-		if !reflect.PointerTo(elem).Implements(parsableType) {
-			return nil, nil, "", false, false, fmt.Errorf("field %s: []%s elements do not implement Parsable", sf.Name, elem)
-		}
-
 		set := func(raw string) error {
 			ev := reflect.New(elem)
-			if err := ev.Interface().(Parsable).Parse(raw); err != nil {
+			if err := parseInto(ev.Interface(), raw); err != nil {
 				return err
 			}
 			v.Set(reflect.Append(v, ev.Elem()))
@@ -228,30 +246,82 @@ func bindField(sf reflect.StructField, v reflect.Value) (func(string) error, fun
 		reset := func() {
 			v.Set(reflect.Zero(v.Type()))
 		}
-		typeName := ""
-		if t, ok := reflect.New(elem).Interface().(typer); ok {
-			typeName = t.TypeName()
-		}
-		return set, reset, typeName, true, false, nil
+		return set, reset, typeNameOf(probe), true, false, nil
 	}
 
-	if !v.CanAddr() {
-		return nil, nil, "", false, false, fmt.Errorf("field %s: value is not addressable", sf.Name)
-	}
-	p, ok := v.Addr().Interface().(Parsable)
-	if !ok {
-		return nil, nil, "", false, false, fmt.Errorf("field %s: %T does not implement Parsable", sf.Name, v.Addr().Interface())
-	}
+	return nil, nil, "", false, false, fmt.Errorf(
+		"field %s: %T does not implement Parsable, flag.Value, or encoding.TextUnmarshaler",
+		sf.Name, p,
+	)
+}
 
-	boolFlag := false
-	if b, ok := p.(valueless); ok {
-		boolFlag = b.IsBool()
+type flagValue interface {
+	Set(string) error
+	String() string
+}
+
+type textUnmarshaler interface {
+	UnmarshalText([]byte) error
+}
+
+type boolFlagValue interface {
+	IsBoolFlag() bool
+}
+
+type resetter interface {
+	Reset()
+}
+
+type valueKind uint8
+
+const (
+	valueNone valueKind = iota
+	valueParsable
+	valueFlag
+	valueText
+)
+
+func classifyValue(p any) valueKind {
+	switch p.(type) {
+	case Parsable:
+		return valueParsable
+	case flagValue:
+		return valueFlag
+	case textUnmarshaler:
+		return valueText
+	default:
+		return valueNone
 	}
-	typeName := ""
+}
+
+func parseInto(p any, raw string) error {
+	switch v := p.(type) {
+	case Parsable:
+		return v.Parse(raw)
+	case flagValue:
+		return v.Set(raw)
+	case textUnmarshaler:
+		return v.UnmarshalText([]byte(raw))
+	default:
+		return fmt.Errorf("%T does not implement Parsable, flag.Value, or encoding.TextUnmarshaler", p)
+	}
+}
+
+func isBoolValue(p any) bool {
+	if b, ok := p.(valueless); ok && b.IsBool() {
+		return true
+	}
+	if b, ok := p.(boolFlagValue); ok && b.IsBoolFlag() {
+		return true
+	}
+	return false
+}
+
+func typeNameOf(p any) string {
 	if t, ok := p.(typer); ok {
-		typeName = t.TypeName()
+		return t.TypeName()
 	}
-	return p.Parse, func() {}, typeName, false, boolFlag, nil
+	return ""
 }
 
 func splitFields(all []*flag) ([]*flag, []*flag, *flag, error) {

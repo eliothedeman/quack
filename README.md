@@ -192,6 +192,40 @@ func (*Strategy) TypeName() string { return "mode" }
 
 With that field, help renders `--strategy <mode>`.
 
+### Standard Go interfaces
+
+Flag fields can also implement `flag.Value` or `encoding.TextUnmarshaler`. Quack checks in this order:
+
+1. `quack.Parsable`
+2. `flag.Value` (`Set(string) error`, `String() string`)
+3. `encoding.TextUnmarshaler` (`UnmarshalText([]byte) error`)
+
+That means standard types work without a wrapper:
+
+```go
+import "net/netip"
+
+type listenArgs struct {
+	Addr netip.Addr `long:"addr" help:"listen address"`
+}
+```
+
+`*netip.Addr` implements `encoding.TextUnmarshaler`, so help renders `--addr` and parsing fills the field directly. The same works for slices, such as `[]netip.Addr`.
+
+For `flag.Value`, an optional `IsBoolFlag() bool` makes the flag a valueless switch:
+
+```go
+type level int
+
+func (l *level) String() string { return levelNames[*l] }
+func (l *level) Set(raw string) error {
+	// validate and assign
+	return nil
+}
+```
+
+`Parsable` wins when a type implements several interfaces. `TypeName()` still controls the help placeholder. Stateful `flag.Value` fields are reset to their zero value (or via a `Reset()` method) before defaults, environment values, and the first explicit flag are applied.
+
 ## Validation
 
 Implement `Validate() error` on the command struct. It runs after flags, defaults, environment values, positionals, and required checks, and before the command function:
