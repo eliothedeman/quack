@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -227,31 +228,44 @@ func bindField(sf reflect.StructField, v reflect.Value) (func(string) error, fun
 		return set, reset, typeNameOf(p), false, isBoolValue(p), nil
 	}
 
+	if isPrimitive(v.Type()) {
+		set := func(raw string) error { return parsePrimitive(v, raw) }
+		return set, zeroReset(v), primitiveTypeName(v.Type()), false, v.Kind() == reflect.Bool, nil
+	}
+
 	if v.Kind() == reflect.Slice {
 		elem := v.Type().Elem()
 		probe := reflect.New(elem).Interface()
-		if classifyValue(probe) == valueNone {
-			return nil, nil, "", false, false, fmt.Errorf(
-				"field %s: []%s elements do not implement Parsable, flag.Value, or encoding.TextUnmarshaler",
-				sf.Name, elem,
-			)
-		}
-		set := func(raw string) error {
-			ev := reflect.New(elem)
-			if err := parseInto(ev.Interface(), raw); err != nil {
-				return err
+		if kind := classifyValue(probe); kind != valueNone {
+			set := func(raw string) error {
+				ev := reflect.New(elem)
+				if err := parseInto(ev.Interface(), raw); err != nil {
+					return err
+				}
+				v.Set(reflect.Append(v, ev.Elem()))
+				return nil
 			}
-			v.Set(reflect.Append(v, ev.Elem()))
-			return nil
+			return set, zeroReset(v), typeNameOf(probe), true, false, nil
 		}
-		reset := func() {
-			v.Set(reflect.Zero(v.Type()))
+		if isPrimitive(elem) {
+			set := func(raw string) error {
+				ev := reflect.New(elem)
+				if err := parsePrimitive(ev.Elem(), raw); err != nil {
+					return err
+				}
+				v.Set(reflect.Append(v, ev.Elem()))
+				return nil
+			}
+			return set, zeroReset(v), primitiveTypeName(elem), true, false, nil
 		}
-		return set, reset, typeNameOf(probe), true, false, nil
+		return nil, nil, "", false, false, fmt.Errorf(
+			"field %s: []%s elements are not primitives and do not implement Parsable, flag.Value, or encoding.TextUnmarshaler",
+			sf.Name, elem,
+		)
 	}
 
 	return nil, nil, "", false, false, fmt.Errorf(
-		"field %s: %T does not implement Parsable, flag.Value, or encoding.TextUnmarshaler",
+		"field %s: %T is not a primitive and does not implement Parsable, flag.Value, or encoding.TextUnmarshaler",
 		sf.Name, p,
 	)
 }
@@ -293,6 +307,83 @@ func classifyValue(p any) valueKind {
 	default:
 		return valueNone
 	}
+}
+
+var durationType = reflect.TypeOf(time.Duration(0))
+
+// isPrimitive reports whether t binds directly from a command-line string.
+// Named types with a primitive underlying type bind the same way, except that
+// time.Duration parses duration syntax rather than an integer.
+func isPrimitive(t reflect.Type) bool {
+	if t == durationType {
+		return true
+	}
+	switch t.Kind() {
+	case reflect.Bool, reflect.String,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64:
+		return true
+	default:
+		return false
+	}
+}
+
+// primitiveTypeName returns the placeholder shown for a primitive in help.
+func primitiveTypeName(t reflect.Type) string {
+	if t == durationType {
+		return "duration"
+	}
+	return t.Kind().String()
+}
+
+// parsePrimitive parses raw into v, which must hold a primitive value.
+func parsePrimitive(v reflect.Value, raw string) error {
+	t := v.Type()
+	if t == durationType {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return err
+		}
+		v.SetInt(int64(d))
+		return nil
+	}
+
+	switch t.Kind() {
+	case reflect.String:
+		v.SetString(raw)
+	case reflect.Bool:
+		b, err := strconv.ParseBool(raw)
+		if err != nil {
+			return err
+		}
+		v.SetBool(b)
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		n, err := strconv.ParseInt(raw, 10, t.Bits())
+		if err != nil {
+			return err
+		}
+		v.SetInt(n)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		n, err := strconv.ParseUint(raw, 10, t.Bits())
+		if err != nil {
+			return err
+		}
+		v.SetUint(n)
+	case reflect.Float32, reflect.Float64:
+		f, err := strconv.ParseFloat(raw, t.Bits())
+		if err != nil {
+			return err
+		}
+		v.SetFloat(f)
+	default:
+		return fmt.Errorf("%s is not a primitive type", t)
+	}
+	return nil
+}
+
+func zeroReset(v reflect.Value) func() {
+	return func() { v.Set(reflect.Zero(v.Type())) }
 }
 
 func parseInto(p any, raw string) error {

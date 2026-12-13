@@ -182,7 +182,7 @@ func TestExtractConfigErrors(t *testing.T) {
 			"non-parsable slice",
 			func() error {
 				_, err := extractCommand("test", new(struct {
-					X []bool `long:"x"`
+					X []struct{} `long:"x"`
 				}))
 				return err
 			},

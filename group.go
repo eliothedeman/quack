@@ -41,8 +41,8 @@ func (g *Group) Group(name string, fn func(g *Group)) *Group {
 	return g
 }
 
-// Cmd adds a command. T is the struct whose exported Parsable fields become
-// flags. A Help() string method on *T becomes the command description.
+// Cmd adds a command. T is the struct whose exported fields become flags. A
+// Help() string method on *T becomes the command description.
 func (g *Group) Cmd[T any](name string, f func(context.Context, *T) error) *Group {
 	t := new(T)
 	cmd, err := extractCommand(name, t)
