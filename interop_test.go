@@ -81,6 +81,22 @@ func (a *allValue) UnmarshalText(raw []byte) error {
 	return nil
 }
 
+type setAndText struct {
+	Via string
+}
+
+func (s *setAndText) String() string { return s.Via }
+
+func (s *setAndText) Set(raw string) error {
+	s.Via = "set:" + raw
+	return nil
+}
+
+func (s *setAndText) UnmarshalText(raw []byte) error {
+	s.Via = "text:" + string(raw)
+	return nil
+}
+
 func TestBindTextUnmarshaler(t *testing.T) {
 	type args struct {
 		Endpoint textValue `long:"endpoint"`
@@ -118,14 +134,22 @@ func TestFlagValueDefaultReset(t *testing.T) {
 	type args struct {
 		Tag flagValueString `long:"tag" default:"seed"`
 	}
-	target := new(args)
-	cmd := mustCommand(t, target)
 
-	if err := cmd.parse([]string{"--tag", "a"}); err != nil {
+	defaulted := new(args)
+	if err := mustCommand(t, defaulted).parse(nil); err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	if !slices.Equal(target.Tag.Values, []string{"a"}) {
-		t.Fatalf("Tag = %v, want [a] (default replaced)", target.Tag.Values)
+	if !slices.Equal(defaulted.Tag.Values, []string{"seed"}) {
+		t.Fatalf("Tag = %v, want [seed]", defaulted.Tag.Values)
+	}
+
+	target := new(args)
+	cmd := mustCommand(t, target)
+	if err := cmd.parse([]string{"--tag", "a", "--tag", "b"}); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if !slices.Equal(target.Tag.Values, []string{"a", "b"}) {
+		t.Fatalf("Tag = %v, want [a b] (default replaced, values appended)", target.Tag.Values)
 	}
 }
 
@@ -150,6 +174,25 @@ func TestBindFlagValueBool(t *testing.T) {
 	}
 }
 
+func TestBindFlagValueBoolDoesNotConsume(t *testing.T) {
+	type args struct {
+		Verbose boolValueFlag `long:"verbose"`
+		Name    String        `arg:"1"`
+	}
+	target := new(args)
+	cmd := mustCommand(t, target)
+
+	if err := cmd.parse([]string{"--verbose", "false"}); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if !bool(target.Verbose) {
+		t.Fatal("Verbose = false, want true")
+	}
+	if target.Name != "false" {
+		t.Fatalf("Name = %q, want positional false", target.Name)
+	}
+}
+
 func TestBindNamedSliceFlagValue(t *testing.T) {
 	type args struct {
 		Tags namedSlice `long:"tag"`
@@ -165,6 +208,24 @@ func TestBindNamedSliceFlagValue(t *testing.T) {
 	}
 	if cmd.flags[0].repeated {
 		t.Fatal("named slice flag.Value was treated as a repeated slice field")
+	}
+}
+
+func TestBindNamedSlicePositionalTail(t *testing.T) {
+	type args struct {
+		Tags namedSlice `arg:"*"`
+	}
+	target := new(args)
+	cmd := mustCommand(t, target)
+
+	if cmd.tail == nil {
+		t.Fatal("named slice was not classified as the positional tail")
+	}
+	if err := cmd.parse([]string{"a", "b"}); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if !slices.Equal([]string(target.Tags), []string{"a", "b"}) {
+		t.Fatalf("Tags = %v, want [a b]", target.Tags)
 	}
 }
 
@@ -198,6 +259,21 @@ func TestBindPrecedence(t *testing.T) {
 	}
 }
 
+func TestBindFlagValueBeforeText(t *testing.T) {
+	type args struct {
+		Value setAndText `long:"value"`
+	}
+	target := new(args)
+	cmd := mustCommand(t, target)
+
+	if err := cmd.parse([]string{"--value", "x"}); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if target.Value.Via != "set:x" {
+		t.Fatalf("Via = %q, want set:x (flag.Value must win over TextUnmarshaler)", target.Value.Via)
+	}
+}
+
 func TestBindInteropErrors(t *testing.T) {
 	t.Run("text unmarshaler", func(t *testing.T) {
 		type args struct {
@@ -218,6 +294,17 @@ func TestBindInteropErrors(t *testing.T) {
 		err := cmd.parse([]string{"--tag", "bad"})
 		if err == nil || !strings.Contains(err.Error(), "bad flag value") {
 			t.Fatalf("parse error = %v, want bad flag value", err)
+		}
+	})
+
+	t.Run("text unmarshaler slice", func(t *testing.T) {
+		type args struct {
+			Endpoints []textValue `long:"endpoint"`
+		}
+		cmd := mustCommand(t, new(args))
+		err := cmd.parse([]string{"--endpoint", "a", "--endpoint", "bad"})
+		if err == nil || !strings.Contains(err.Error(), "bad text") {
+			t.Fatalf("parse error = %v, want bad text", err)
 		}
 	})
 }

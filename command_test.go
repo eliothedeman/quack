@@ -3,6 +3,8 @@ package quack
 import (
 	"context"
 	"errors"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -51,6 +53,11 @@ func TestFlagName(t *testing.T) {
 		{"MaxRetries", "max-retries"},
 		{"APIClientID", "api-client-id"},
 		{"Max_Retries", "max-retries"},
+		{"IDs", "ids"},
+		{"URLs", "urls"},
+		{"APIs", "apis"},
+		{"OAuth", "oauth"},
+		{"IPv4", "ipv4"},
 		{"X", "x"},
 	}
 	for _, tt := range tests {
@@ -141,6 +148,26 @@ func TestExtractConfigErrors(t *testing.T) {
 			"required cannot",
 		},
 		{
+			"required with empty default",
+			func() error {
+				_, err := extractCommand("test", new(struct {
+					X String `long:"x" required:"true" default:""`
+				}))
+				return err
+			},
+			"required cannot",
+		},
+		{
+			"required with empty env",
+			func() error {
+				_, err := extractCommand("test", new(struct {
+					X String `long:"x" required:"true" env:""`
+				}))
+				return err
+			},
+			"required cannot",
+		},
+		{
 			"duplicate long",
 			func() error {
 				_, err := extractCommand("test", new(struct {
@@ -177,6 +204,58 @@ func TestExtractConfigErrors(t *testing.T) {
 
 type runArgs struct {
 	Name String `long:"name" default:"world"`
+}
+
+func TestExtractPositionalStructure(t *testing.T) {
+	type args struct {
+		Src  String   `arg:"1"`
+		Dst  String   `arg:"2"`
+		Rest []String `arg:"*"`
+	}
+	cmd := mustCommand(t, new(args))
+
+	if len(cmd.pos) != 2 || cmd.pos[0].arg != 1 || cmd.pos[1].arg != 2 {
+		t.Fatalf("pos = %+v, want positions 1 and 2", cmd.pos)
+	}
+	if cmd.tail == nil || !cmd.tail.tail || cmd.tail.tailRequired {
+		t.Fatalf("tail = %+v, want optional tail", cmd.tail)
+	}
+}
+
+func TestRunENilUsesArgsWithoutProgramName(t *testing.T) {
+	oldArgs := os.Args
+	os.Args = []string{"./quack-test", "greet", "--name", "alice"}
+	t.Cleanup(func() { os.Args = oldArgs })
+
+	var got string
+	app := NewApp("test")
+	app.Cmd("greet", func(_ context.Context, args *runArgs) error {
+		got = string(args.Name)
+		return nil
+	})
+
+	if err := app.RunE(context.Background(), nil); err != nil {
+		t.Fatalf("RunE(nil): %v", err)
+	}
+	if got != "alice" {
+		t.Fatalf("Name = %q, want alice", got)
+	}
+}
+
+func TestHyphenatedCommand(t *testing.T) {
+	var called bool
+	app := NewApp("test")
+	app.Cmd("my-command", func(context.Context, *struct{}) error {
+		called = true
+		return nil
+	})
+
+	if err := app.RunE(context.Background(), []string{"my-command"}); err != nil {
+		t.Fatalf("RunE: %v", err)
+	}
+	if !called {
+		t.Fatal("hyphenated command was not dispatched")
+	}
 }
 
 func TestRunEDispatches(t *testing.T) {
@@ -236,14 +315,21 @@ type requiredSliceArgs struct {
 }
 
 func TestRequiredSlice(t *testing.T) {
+	var got []String
 	app := NewApp("test")
-	app.Cmd("x", func(context.Context, *requiredSliceArgs) error { return nil })
+	app.Cmd("x", func(_ context.Context, args *requiredSliceArgs) error {
+		got = args.Tags
+		return nil
+	})
 
 	if err := app.RunE(context.Background(), []string{"x"}); err == nil {
 		t.Fatal("expected required slice error")
 	}
-	if err := app.RunE(context.Background(), []string{"x", "--tag", "a"}); err != nil {
+	if err := app.RunE(context.Background(), []string{"x", "--tag", "a", "--tag", "b"}); err != nil {
 		t.Fatalf("RunE: %v", err)
+	}
+	if !slices.Equal(got, []String{"a", "b"}) {
+		t.Fatalf("Tags = %v, want [a b]", got)
 	}
 }
 

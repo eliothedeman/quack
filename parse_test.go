@@ -275,6 +275,7 @@ func TestParseErrors(t *testing.T) {
 		want string
 	}{
 		{"unknown flag", []string{"--nope"}, "unknown flag"},
+		{"empty flag name", []string{"--=x"}, "unknown flag"},
 		{"missing value", []string{"--name"}, "needs a value"},
 		{"bad int", []string{"--count", "many"}, "invalid value"},
 		{"bad duration", []string{"--wait", "soon"}, "invalid value"},

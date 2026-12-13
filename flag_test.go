@@ -134,3 +134,45 @@ func TestDurationParse(t *testing.T) {
 		})
 	}
 }
+
+func TestFlagLabel(t *testing.T) {
+	tests := []struct {
+		name string
+		f    flag
+		want string
+	}{
+		{"short and long", flag{short: "o", long: "output", typeName: "string"}, "-o, --output <string>"},
+		{"long only", flag{long: "output", typeName: "string"}, "    --output <string>"},
+		{"bool", flag{short: "v", long: "verbose", boolFlag: true}, "-v, --verbose"},
+		{"repeated", flag{long: "tag", typeName: "string", repeated: true}, "    --tag <string>..."},
+		{"unnamed", flag{}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.f.label(); got != tt.want {
+				t.Fatalf("label() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestFlagDescription(t *testing.T) {
+	f := flag{
+		help:       "output path",
+		required:   true,
+		env:        "OUT",
+		rawDefault: "out.txt",
+		typeName:   "string",
+	}
+	want := `output path [required] [env: OUT] [default: "out.txt"]`
+	if got := f.description(); got != want {
+		t.Fatalf("description() = %q, want %q", got, want)
+	}
+}
+
+func TestMatchesArgRejectsEmpty(t *testing.T) {
+	f := flag{long: "name"}
+	if f.matchesArg("") {
+		t.Fatal("matchesArg accepted an empty flag name")
+	}
+}

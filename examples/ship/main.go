@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -13,6 +14,12 @@ import (
 )
 
 const version = "0.1.0"
+
+func verbose(enabled bool, msg string) {
+	if enabled {
+		fmt.Println("verbose:", msg)
+	}
+}
 
 // CommonArgs is embedded by the root action and commands that want the shared
 // verbose switch. Quack flattens exported embedded structs into flags.
@@ -28,7 +35,8 @@ func main() {
 	app := quack.NewApp("ship")
 	app.Help("Plan and apply service deployments without the YAML.")
 
-	app.Root(func(_ context.Context, _ *rootArgs) error {
+	app.Root(func(_ context.Context, args *rootArgs) error {
+		verbose(bool(args.Verbose), "root action")
 		fmt.Println("ship: choose a command, or run 'ship --help'.")
 		return nil
 	})
@@ -76,6 +84,7 @@ type planArgs struct {
 	Timeout  quack.Duration `short:"t" long:"timeout" default:"30s" help:"rollout timeout"`
 	Strategy Strategy       `long:"strategy" default:"rolling" help:"rollout strategy (rolling, bluegreen, or canary)"`
 	Region   quack.String   `long:"region" default:"us-east-1" env:"SHIP_REGION" help:"target region"`
+	Labels   []quack.String `short:"l" long:"label" help:"labels to attach"`
 }
 
 func (*planArgs) Help() string {
@@ -83,13 +92,17 @@ func (*planArgs) Help() string {
 }
 
 func (p *planArgs) print() {
+	verbose(bool(p.Verbose), "resolved deployment settings")
 	fmt.Printf("Plan for %s\n\n", p.Service)
 	fmt.Printf("  %-9s %s\n", "image", p.Image)
 	fmt.Printf("  %-9s %s\n", "region", p.Region)
-	fmt.Printf("  %-9s %d\n", "replicas", p.Replicas.As[int]())
+	fmt.Printf("  %-9s %d\n", "replicas", p.Replicas)
 	fmt.Printf("  %-9s %.2f\n", "cpu", float64(p.CPU))
 	fmt.Printf("  %-9s %s\n", "timeout", time.Duration(p.Timeout))
 	fmt.Printf("  %-9s %s\n", "strategy", p.Strategy)
+	if len(p.Labels) > 0 {
+		fmt.Printf("  %-9s %v\n", "labels", p.Labels)
+	}
 }
 
 type applyArgs struct {
@@ -105,7 +118,8 @@ func (*applyArgs) Help() string {
 }
 
 func (a *applyArgs) apply() error {
-	replicas := a.Replicas.As[int]()
+	verbose(bool(a.Verbose), "applying rollout")
+	replicas := a.Replicas
 	if replicas > 10 {
 		return fmt.Errorf("refusing to apply: %d replicas exceeds the demo limit of 10", replicas)
 	}
@@ -129,13 +143,26 @@ func (*statusArgs) Help() string {
 }
 
 func (s *statusArgs) print() error {
+	verbose(bool(s.Verbose), "showing service status")
 	switch string(s.Format) {
 	case "table":
 		fmt.Printf("Service: %s\n", s.Service)
 		fmt.Println("Ready:   2/3")
 		fmt.Println("Version: 2026.12.06")
 	case "json":
-		fmt.Printf("{\"service\":%q,\"ready\":2,\"desired\":3}\n", s.Service)
+		b, err := json.Marshal(struct {
+			Service string `json:"service"`
+			Ready   int    `json:"ready"`
+			Desired int    `json:"desired"`
+		}{
+			Service: string(s.Service),
+			Ready:   2,
+			Desired: 3,
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(b))
 	default:
 		return fmt.Errorf("unknown format %q (want table or json)", s.Format)
 	}
@@ -152,6 +179,7 @@ func (*targetsArgs) Help() string {
 }
 
 func (t *targetsArgs) print() {
+	verbose(bool(t.Verbose), "expanding positional targets")
 	for _, service := range t.Services {
 		fmt.Println(service)
 	}
@@ -168,6 +196,7 @@ func (*configArgs) Help() string {
 }
 
 func (c *configArgs) print() {
+	verbose(bool(c.Verbose), "using effective configuration")
 	fmt.Printf("%-9s %s\n", "region", c.Region)
 	fmt.Printf("%-9s %s\n", "strategy", c.Strategy)
 }

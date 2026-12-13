@@ -76,17 +76,16 @@ func (g *Group) Root[T any](f func(context.Context, *T) error) *Group {
 	return g
 }
 
-// RunE executes the command tree and returns any error.
+// RunE executes the command tree and returns any error. If argOverride is nil,
+// os.Args[1:] is used. Otherwise argOverride is used as-is and must exclude the
+// program name.
 func (g *Group) RunE(ctx context.Context, argOverride []string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	args := argList(argOverride)
 	if argOverride == nil {
-		args = argList(os.Args)
-	}
-	if args.firstIsExec() {
-		args.pop()
+		args = argList(os.Args[1:])
 	}
 	return g.run(ctx, args)
 }
@@ -100,7 +99,7 @@ func (g *Group) Run(ctx context.Context, argOverride []string) {
 }
 
 var (
-	argPattern = regexp.MustCompile(`(--|-)(?P<name>\w+)`)
+	argPattern = regexp.MustCompile(`^(--|-)(?P<name>\w+)`)
 	nameIndex  = argPattern.SubexpIndex("name")
 )
 
@@ -127,14 +126,6 @@ func (a *argList) pop() string {
 	out := (*a)[0]
 	*a = (*a)[1:]
 	return out
-}
-
-func (a *argList) firstIsExec() bool {
-	if len(*a) == 0 {
-		return false
-	}
-	exe, err := os.Executable()
-	return err == nil && (*a)[0] == exe
 }
 
 func (a argList) hasHelp() bool {

@@ -117,5 +117,8 @@ func (f *flag) defaultText() string {
 }
 
 func (f *flag) matchesArg(name string) bool {
+	if name == "" {
+		return false
+	}
 	return f.long == name || f.short == name
 }

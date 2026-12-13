@@ -34,7 +34,7 @@ func main() {
 	app := quack.NewApp("greet")
 	app.Help("A tiny greeting CLI.")
 	app.Cmd("hello", func(_ context.Context, args *greetArgs) error {
-		for range args.Times.As[int]() {
+		for range args.Times {
 			fmt.Printf("Hello, %s!\n", args.Name)
 		}
 		return nil
@@ -62,6 +62,8 @@ Flags:
   -h, --help           Show help
 ```
 
+`Run` and `RunE` take a context and an argument slice. A `nil` slice uses `os.Args[1:]`; an explicit slice must exclude the program name.
+
 ## Command groups
 
 `Group` adds a nested command group. `Help` sets the description shown in the parent's command list.
@@ -76,11 +78,11 @@ app.Group("remote", func(g *quack.Group) {
 })
 ```
 
-A command is selected by the first non-flag argument at each level, so the example above is invoked as `greet remote add`.
+The first argument at each level must be the command; flags follow it. There are no pre-command/global flags. The example above is invoked as `greet remote add`.
 
 ## Flags
 
-Flags come from exported fields on the command struct. Any type implementing `Parsable` works; the built-ins are `quack.String`, `quack.Int`, `quack.Float`, `quack.Duration`, and `quack.Bool`.
+Flags come from exported fields on the command struct. Any type implementing `Parsable`, `flag.Value`, or `encoding.TextUnmarshaler` works; the built-ins are `quack.String`, `quack.Int`, `quack.Float`, `quack.Duration`, and `quack.Bool`.
 
 | Tag | Meaning |
 | --- | --- |
@@ -190,6 +192,12 @@ func (s *Strategy) Parse(raw string) error {
 func (*Strategy) TypeName() string { return "mode" }
 ```
 
+```go
+type deployArgs struct {
+	Strategy Strategy `long:"strategy"`
+}
+```
+
 With that field, help renders `--strategy <mode>`.
 
 ### Standard Go interfaces
@@ -200,7 +208,7 @@ Flag fields can also implement `flag.Value` or `encoding.TextUnmarshaler`. Quack
 2. `flag.Value` (`Set(string) error`, `String() string`)
 3. `encoding.TextUnmarshaler` (`UnmarshalText([]byte) error`)
 
-That means standard types work without a wrapper:
+That means standard-library types implementing one of these interfaces work without a wrapper:
 
 ```go
 import "net/netip"
@@ -217,7 +225,7 @@ For `flag.Value`, an optional `IsBoolFlag() bool` makes the flag a valueless swi
 ```go
 type level int
 
-func (l *level) String() string { return levelNames[*l] }
+func (l *level) String() string { return fmt.Sprint(*l) }
 func (l *level) Set(raw string) error {
 	// validate and assign
 	return nil
@@ -232,7 +240,7 @@ Implement `Validate() error` on the command struct. It runs after flags, default
 
 ```go
 func (a *deployArgs) Validate() error {
-	if a.Replicas.As[int]() < 1 {
+	if a.Replicas < 1 {
 		return fmt.Errorf("replicas must be positive")
 	}
 	return nil
@@ -249,6 +257,8 @@ if err := app.RunE(ctx, nil); err != nil {
 }
 ```
 
+The second argument is the argument list excluding the program name. `nil` uses `os.Args[1:]`.
+
 ## Example
 
 [`examples/ship`](examples/ship/main.go) is a complete deployment-planner example covering nested groups, typed and repeated flags, positionals, defaults, environment overrides, shared embedded flags, a root action, a custom parser, generated help, context, and command errors.
@@ -262,7 +272,7 @@ SHIP_REGION=eu-west-1 go run ./examples/ship deploy plan --strategy canary
 
 ## Limitations
 
-- Plain Go types (`string`, `int`, `bool`, slices of those) are not bound automatically; use the `quack` types or a custom `Parsable`.
+- Plain Go types (`string`, `int`, `bool`, slices of those) are not bound automatically; use the `quack` types or a type implementing `Parsable`, `flag.Value`, or `encoding.TextUnmarshaler`.
 - Positionals have no defaults or environment-variable sources.
 - No short-flag clusters (`-vv`), attached short values (`-nfoo`), or `--no-*` negation.
 - No command aliases, hidden commands/flags, shell completion, or man-page generation.

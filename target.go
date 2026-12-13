@@ -3,8 +3,6 @@ package quack
 import (
 	"strconv"
 	"time"
-
-	"golang.org/x/exp/constraints"
 )
 
 // Parsable is implemented by flag values that can parse a command-line string.
@@ -43,11 +41,6 @@ func (i *Int) Parse(raw string) error {
 
 	*i = Int(tmp)
 	return nil
-}
-
-// As converts the value to T.
-func (i *Int) As[T constraints.Integer | constraints.Float]() T {
-	return T(*i)
 }
 
 // TypeName returns the placeholder used in help output.

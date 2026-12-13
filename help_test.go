@@ -141,14 +141,31 @@ func TestRootHelp(t *testing.T) {
 	got := app.doc().render(80)
 	for _, want := range []string{
 		"Usage: test <command>",
+		"Root summary.",
 		"Commands:",
 		"run",
 		"Root flags:",
 		"--verbose",
+		"verbose output",
 		"-h, --help",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("root help does not contain %q:\n%s", want, got)
 		}
+	}
+}
+
+type whitespaceHelpArgs struct {
+	X String `long:"x" help:" "`
+}
+
+func TestHelpWhitespaceDescription(t *testing.T) {
+	withoutColor(t)
+	app := NewApp("test")
+	app.Cmd("x", func(context.Context, *whitespaceHelpArgs) error { return nil })
+
+	got := app.commands["x"].doc().render(80)
+	if !strings.Contains(got, "--x") {
+		t.Fatalf("help lost the label for whitespace-only help:\n%s", got)
 	}
 }

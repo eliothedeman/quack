@@ -1,7 +1,11 @@
 name: Test
-on: [push, pull_request]
+on:
+    push:
+        branches: [master]
+    pull_request:
 jobs:
-    test:
+    build:
+        name: Build
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v4

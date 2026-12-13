@@ -137,9 +137,9 @@ func extractNamed(sf reflect.StructField, v reflect.Value, help string) (*flag, 
 	if long == "" {
 		long = flagName(sf.Name)
 	}
-	rawDefault := sf.Tag.Get("default")
-	env := sf.Tag.Get("env")
-	if required && (rawDefault != "" || env != "") {
+	rawDefault, hasDefault := sf.Tag.Lookup("default")
+	env, hasEnv := sf.Tag.Lookup("env")
+	if required && (hasDefault || hasEnv) {
 		return nil, fmt.Errorf("field %s: required cannot be combined with default or env", sf.Name)
 	}
 
@@ -171,6 +171,7 @@ func extractPositional(sf reflect.StructField, v reflect.Value, raw, help string
 	if err != nil {
 		return nil, err
 	}
+	isSlice := v.Kind() == reflect.Slice
 
 	f := &flag{
 		help:        help,
@@ -185,7 +186,7 @@ func extractPositional(sf reflect.StructField, v reflect.Value, raw, help string
 
 	switch raw {
 	case "*", "+":
-		if !repeated {
+		if !repeated && !isSlice {
 			return nil, fmt.Errorf("field %s: arg:%s requires a slice", sf.Name, raw)
 		}
 		f.tail = true
@@ -197,7 +198,7 @@ func extractPositional(sf reflect.StructField, v reflect.Value, raw, help string
 		if err != nil || n < 1 {
 			return nil, fmt.Errorf("field %s: invalid arg position %q", sf.Name, raw)
 		}
-		if repeated {
+		if repeated || isSlice {
 			return nil, fmt.Errorf("field %s: fixed positionals must be scalar; use * or +", sf.Name)
 		}
 		f.arg = n
@@ -385,9 +386,21 @@ func flagName(field string) string {
 		case unicode.IsUpper(r):
 			if i > 0 {
 				prev := runes[i-1]
-				nextIsLower := i+1 < len(runes) && unicode.IsLower(runes[i+1])
-				if prev != '-' && prev != '_' && (unicode.IsLower(prev) || unicode.IsDigit(prev) || nextIsLower) {
+				switch {
+				case unicode.IsLower(prev) || unicode.IsDigit(prev):
 					b.WriteByte('-')
+				case unicode.IsUpper(prev):
+					upperLen := 1
+					for j := i - 1; j >= 0 && unicode.IsUpper(runes[j]); j-- {
+						upperLen++
+					}
+					lowerLen := 0
+					for j := i + 1; j < len(runes) && unicode.IsLower(runes[j]); j++ {
+						lowerLen++
+					}
+					if upperLen > 2 && lowerLen >= 2 {
+						b.WriteByte('-')
+					}
 				}
 			}
 			b.WriteRune(unicode.ToLower(r))

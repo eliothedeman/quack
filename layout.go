@@ -3,7 +3,8 @@ package quack
 import (
 	"fmt"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/mattn/go-runewidth"
 )
 
 const (
@@ -36,7 +37,7 @@ func renderRows(b *strings.Builder, rows []row, width int) {
 	for _, r := range rows {
 		label := styleName.Sprint(r.label)
 
-		if r.desc == "" {
+		if strings.TrimSpace(r.desc) == "" {
 			fmt.Fprintf(b, "%s%s\n", indent, label)
 			continue
 		}
@@ -52,6 +53,10 @@ func renderRows(b *strings.Builder, rows []row, width int) {
 		}
 
 		lines := wrapText(r.desc, width-descColumn)
+		if len(lines) == 0 {
+			fmt.Fprintf(b, "%s%s\n", indent, label)
+			continue
+		}
 		padding := strings.Repeat(" ", labelWidth-textWidth(r.label))
 		fmt.Fprintf(b, "%s%s%s%s%s\n", indent, label, padding, gap, lines[0])
 		for _, line := range lines[1:] {
@@ -82,5 +87,5 @@ func wrapText(s string, width int) []string {
 }
 
 func textWidth(s string) int {
-	return utf8.RuneCountInString(s)
+	return runewidth.StringWidth(s)
 }
