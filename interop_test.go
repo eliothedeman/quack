@@ -166,6 +166,9 @@ func TestBindFlagValueBool(t *testing.T) {
 	if !bool(target.Verbose) {
 		t.Fatal("Verbose = false, want true")
 	}
+
+	target = new(args)
+	cmd = mustCommand(t, target)
 	if err := cmd.parse([]string{"--verbose=false"}); err != nil {
 		t.Fatalf("parse: %v", err)
 	}

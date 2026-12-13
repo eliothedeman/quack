@@ -108,22 +108,65 @@ func TestHelpArgumentsAndFlags(t *testing.T) {
 	app.Cmd("show", func(context.Context, *helpPosArgs) error { return nil })
 
 	got := app.commands["show"].doc().render(80)
+	argsPart, flagsPart, ok := strings.Cut(got, "\nFlags:\n")
+	if !ok {
+		t.Fatalf("help has no Flags section:\n%s", got)
+	}
 	for _, want := range []string{
 		"Arguments:",
 		"<files>...",
 		"files to process",
-		"Flags:",
+	} {
+		if !strings.Contains(argsPart, want) {
+			t.Errorf("arguments section does not contain %q:\n%s", want, argsPart)
+		}
+	}
+	for _, want := range []string{
 		"--tag <string>...",
 		"--force",
 		"[required]",
 		"-v, --verbose",
 	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("help does not contain %q:\n%s", want, got)
+		if !strings.Contains(flagsPart, want) {
+			t.Errorf("flags section does not contain %q:\n%s", want, flagsPart)
 		}
+	}
+	if strings.Contains(argsPart, "--tag") || strings.Contains(argsPart, "--force") {
+		t.Errorf("flag rendered inside arguments section:\n%s", argsPart)
+	}
+	if strings.Contains(flagsPart, "<files>") {
+		t.Errorf("argument rendered inside flags section:\n%s", flagsPart)
 	}
 	if strings.Contains(got, "--verbose <bool>") {
 		t.Errorf("bool flag rendered a type placeholder:\n%s", got)
+	}
+}
+
+func TestHelpWithColor(t *testing.T) {
+	styleName.EnableColor()
+	styleTitle.EnableColor()
+	t.Cleanup(func() {
+		styleName.DisableColor()
+		styleTitle.DisableColor()
+	})
+
+	got := newHelpApp().commands["greet"].doc().render(80)
+	if !strings.Contains(got, "\x1b[") {
+		t.Fatalf("expected ANSI styling in color-enabled help:\n%q", got)
+	}
+}
+
+func TestNestedGroupHelp(t *testing.T) {
+	withoutColor(t)
+	got := newHelpApp().children["remote"].doc().render(80)
+	for _, want := range []string{
+		"Usage: remote <command>",
+		"Manage remotes.",
+		"add",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("nested group help does not contain %q:\n%s", want, got)
+		}
 	}
 }
 
